@@ -2,7 +2,7 @@ import { pixelsPerMetre } from './journey.js'
 
 // Blend strokes in input pixels so changing the pace preserves the timing
 // and the threshold for ignoring tiny trackpad reversals.
-export const scrollGain = 1.518
+export const scrollGain = 1.9734
 const maxStep = 0.4 * pixelsPerMetre
 const maxPending = 0.6 * pixelsPerMetre
 const response = 0.21
