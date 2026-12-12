@@ -1,11 +1,14 @@
 import * as THREE from 'three'
-import { grove, seeded } from './grove.js'
+import { grove } from './grove.js'
 import { stream } from './stream.js'
 import { createFirefly } from './firefly.js'
-import { riverbed } from './riverbed.js'
-import { createObjects } from './objects.js'
-import { smooth, forks, gateOffset, channelHalf, creek, clear } from './journey.js'
-import { unlocked } from './game.js'
+import { roots } from './roots.js'
+import { seeded } from './lighting.js'
+import { bend } from './terrain.js'
+import { home, start } from './maze.js'
+
+const { sin, cos, exp } = Math
+const { lerp, smoothstep } = THREE.MathUtils
 
 async function loadTextures() {
   const loader = new THREE.TextureLoader()
@@ -19,19 +22,19 @@ async function loadTextures() {
     'bough',
     'islet',
     'bed',
-    'arch',
-    'briar',
     'mycena',
+    'moss',
   ]
   const textures = {}
   await Promise.all(
     names.map(async (key) => {
       const art = await loader.loadAsync('/forest/' + key + '.webp')
-      art.anisotropy = key === 'bed' ? 4 : 1
+      art.anisotropy = key === 'bed' || key === 'moss' ? 4 : 1
       textures[key] = art
     }),
   )
   textures.bed.wrapS = textures.bed.wrapT = THREE.RepeatWrapping
+  textures.moss.wrapS = textures.moss.wrapT = THREE.MirroredRepeatWrapping
   return textures
 }
 
@@ -71,78 +74,46 @@ function pass(fragmentShader, uniforms) {
   return mesh
 }
 
-// Diffuse the bright parts of the foliage at two scales. The forest shaders
-// work directly in the artwork's display space, preserving its painted shadows.
-function atmosphere(view, glow, soft, globals) {
-  const highlight = pass(
+// Diffuse soft, blue-green highlights through the low night mist.
+function atmosphere(view, glow) {
+  const high = pass(
     `
+    varying vec2 tc;
     uniform sampler2D base;
-    varying vec2 tc;
-    void main() {
-      vec3 c = texture2D(base,tc).rgb;
-      gl_FragColor = vec4(c*smoothstep(.34,.93,max(c.r,c.g)),1.);
-    }`,
+    void main(){
+      vec3 c=texture2D(base,tc).rgb;
+      gl_FragColor=vec4(c*smoothstep(.24,.86,max(max(c.r,c.g),c.b)),1.);
+    }
+  `,
     { base: { value: view.texture } },
-  )
-
-  // The shafts are low frequency. Integrate them once per 4x4 area.
-  const scatter = pass(
-    `
-    varying vec2 tc;
-    uniform sampler2D light;
-    uniform vec2 sun;
-    void main() {
-      vec3 glow=textureLod(light,tc,1.5).rgb;
-      vec3 halo=textureLod(light,tc,3.7).rgb;
-      vec3 dust=vec3(0.);
-      vec2 stepUV=(sun-tc)*.016;
-      vec2 p=tc;
-      float weight=1.;
-      for(int i=0; i<18; i++) {
-        p+=stepUV;
-        dust+=textureLod(light,p,1.4).rgb*weight;
-        weight*=.96;
-      }
-      vec3 warm=vec3(1.,.76,.49);
-      vec3 c=glow*.29*warm+halo*.49*warm;
-      c+=dust*.019*warm*smoothstep(.24,.61,tc.y);
-      gl_FragColor=vec4(c,1.);
-    }`,
-    { sun: globals.sun, light: { value: glow.texture } },
   )
   const finish = pass(
     `
     varying vec2 tc;
-    uniform sampler2D base, rays;
-    uniform vec3 grade;
-    uniform float danger;
-    void main() {
-      vec3 c=texture2D(base,tc).rgb+texture2D(rays,tc).rgb;
-      float lum=dot(c,vec3(.28,.61,.11));
-      c=mix(vec3(lum),c,1.10)*grade;
-      c+=vec3(.32,.025,.06)*danger*smoothstep(.17,.69,length(tc-.5));
-      c=1.04*c/(1.+max(c-.79,0.)*.79);
+    uniform sampler2D base,light;
+    void main(){
+      vec3 c=texture2D(base,tc).rgb;
+      vec3 halo=textureLod(light,tc,1.5).rgb;
+      vec3 haze=textureLod(light,tc,4.).rgb;
+      c+=.17*halo+.44*haze;
+      c=mix(vec3(dot(c,vec3(.23,.58,.19))),c,1.09);
+      c=c/(1.+max(c-.79,0.)*.79);
       float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00583))));
-      gl_FragColor=vec4(c+(grain-.5)*.012,1.);
-    }`,
-    {
-      base: { value: view.texture },
-      rays: { value: soft.texture },
-      grade: globals.grade,
-      danger: globals.danger,
-    },
+      gl_FragColor=vec4(c+(grain-.5)*.008,1.);
+    }
+  `,
+    { base: { value: view.texture }, light: { value: glow.texture } },
   )
-  return { highlight, scatter, finish }
+  return { high, finish }
 }
 
 export async function createForest(canvas, context) {
   const textures = await loadTextures()
   const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: false })
   renderer.autoClear = false
-  renderer.setClearColor(0x0c2728)
+  renderer.setClearColor(0x0c2335)
   const view = new THREE.WebGLRenderTarget(1, 1)
   const reflection = new THREE.WebGLRenderTarget(1, 1)
-  const soft = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false })
   const bloom = new THREE.WebGLRenderTarget(1, 1, {
     depthBuffer: false,
     generateMipmaps: true,
@@ -155,31 +126,48 @@ export async function createForest(canvas, context) {
   const spirit = createFirefly()
   const globals = {
     homeReveal: { value: 0 },
-    archLight: { value: new THREE.Vector3() },
-    grade: { value: new THREE.Vector3(1, 1, 1) },
-    danger: { value: 0 },
     time: { value: 0 },
     fly: { value: spirit.object.position },
     pulse: { value: 1 },
     noiseMap: { value: noiseTexture() },
-    sun: { value: new THREE.Vector2() },
   }
+  // A cool, distant canopy stays behind every opening between the trunks.
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(41, 36, 24),
+    new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: { woods: { value: textures.vista } },
+      vertexShader: `varying vec3 ray;
+      void main(){
+        ray=position;
+        gl_Position=projectionMatrix*viewMatrix*vec4(position+cameraPosition,1.);
+      }`,
+      fragmentShader: `uniform sampler2D woods;
+      varying vec3 ray;
+      void main(){
+        vec3 dir=normalize(ray);
+        vec2 st=vec2(.52+.46*atan(dir.x,-dir.z),.33+asin(dir.y)*.86);
+        vec3 trees=texture2D(woods,st).rgb;
+        float grey=dot(trees,vec3(.28,.56,.16));
+        vec3 veil=vec3(.046,.14,.205);
+        gl_FragColor=vec4(mix(veil,grey*vec3(.19,.53,.72),smoothstep(-.05,.34,dir.y)),1.);
+      }`,
+    }),
+  )
+  sky.frustumCulled = false
+  sky.renderOrder = -100
+  world.add(sky)
+  roots(world, textures, globals)
   grove(world, textures, globals)
-  const shoals = riverbed(world, textures, globals, seeded(7243))
-  const disturb = stream(world, textures, reflection, globals, shoals)
-  const reaches = world.children.filter((c) => c.geometry?.boundingBox)
-  const props = createObjects(world)
-  const colors = [
-    [1, 1, 1],
-    [0.72, 0.92, 1.28],
-    [0.95, 1.05, 1.03],
-    [0.73, 0.8, 1.21],
-    [1.12, 0.89, 1.14],
-    [0.85, 0.97, 1.12],
-    [1.1, 1.02, 0.95],
-  ].map((c) => new THREE.Vector3(...c))
-  const { highlight, scatter, finish } = atmosphere(view, bloom, soft, globals)
-
+  const disturb = stream(world, textures, globals, reflection)
+  const elder = world.getObjectByName('home')
+  const { high, finish } = atmosphere(view, bloom)
+  const target = bend(home.x, -1.72)
+  let followed = bend(start.x, start.z),
+    bank = 0,
+    heading = 0
+  let previous
   function resize(w, h) {
     const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2073600 / (w * h)))
     camera.aspect = w / h
@@ -188,51 +176,62 @@ export async function createForest(canvas, context) {
     renderer.setSize(width, height, false)
     view.setSize(width, height)
     reflection.setSize(Math.ceil(width * 0.39), Math.ceil(height * 0.39))
-    reflection.scissorTest = true
-    reflection.scissor.set(0, Math.floor(reflection.height * 0.25), reflection.width, reflection.height)
-    bloom.setSize(Math.ceil(width * 0.25), Math.ceil(height * 0.25))
-    soft.setSize(bloom.width, bloom.height)
+    bloom.setSize(Math.ceil(width * 0.33), Math.ceil(height * 0.33))
   }
-  function render({ cx, cy, d, pitch, yaw, fov, fx, fy, fz, landing }, time, bank, state) {
-    const reveal = unlocked(state)
-    const finalFork = forks.at(-1).d + clear
-    globals.homeReveal.value = reveal ? smooth(finalFork, finalFork + 5, state.p) : 0
-    const fork = forks[state.index]
-    if (fork && state.branch === fork.side) {
-      const gate = fork.d + gateOffset
-      const distance = gate - state.p
-      globals.archLight.value.set(
-        creek(gate) + fork.side * channelHalf,
-        -gate,
-        smooth(5.4, 1, distance) * smooth(-6, -2, distance),
-      )
-    } else globals.archLight.value.z = 0
-    globals.danger.value = state.fault
-    const chapter = state.index
-    const last = forks[chapter - 1]
-    globals.grade.value
-      .copy(colors[Math.max(0, chapter - 1)])
-      .lerp(colors[chapter], last ? smooth(9, 16, state.p - last.d) : 1)
-    for (const mesh of reaches) {
-      const box = mesh.geometry.boundingBox
-      mesh.visible = (mesh.name !== 'home' || reveal) && -box.min.z > d - 1 && -box.max.z < d + 38
-    }
-    camera.fov = fov
-    camera.updateProjectionMatrix()
-    camera.position.set(cx, cy, -d)
-    camera.rotation.set(pitch, -yaw, 0, 'YXZ')
-    spirit.object.position.set(fx, fy, fz)
-    spirit.object.scale.setScalar((camera.aspect < 0.85 ? 1.68 : 1.34) + landing * 0.4)
-    globals.time.value = time
-    const boost = props.update(state, time, spirit.object.position)
-    globals.pulse.value = spirit.update(time, bank, boost)
-    globals.sun.value.set(0.31 - yaw * 0.49, 1.16 - pitch)
 
+  function render(s, dt, still) {
+    const player = bend(s.x, s.z)
+    const t = s.time
+    const landing = smoothstep(s.landing, 0, 3.5)
+    const intro = 1 - smoothstep(s.elapsed, 0, still ? 0.01 : 1.55)
+    const narrow = 1 - smoothstep(camera.aspect, 0.43, 1.38)
+    const reveal = s.reveal
+    const above = (1 - intro) * (1 - reveal)
+    const follow = still ? 1 : 1 - exp(-dt * 5.3)
+    if (s !== previous || intro === 1) {
+      followed = player
+      previous = s
+      bank = heading = 0
+    }
+    // Keep the axes screen-aligned when reversing. The camera eases behind
+    // the player without imposing any movement on the firefly itself.
+    followed.x += follow * (player.x - followed.x)
+    followed.z += follow * (player.z - followed.z)
+    const rise = 1.04 + 0.066 * sin(2.37 * t) + 0.05 * cos(1.49 * t)
+    const landingX = target.x + 0.1 * sin(t)
+    const reach = lerp(3.82 + (2.15 + 0.75 * narrow) * reveal, 9.5 + 2.6 * narrow, above)
+    const elevation = lerp(0.46 - 0.06 * reveal, 0.79 + 0.14 * narrow, above)
+    const tilt = lerp(0.33 - 0.213 * reveal, 0.752 + 0.14 * narrow, above)
+    // Keep the firefly in frame even on the outside of the last bend in portrait.
+    const homeBlend = reveal * (0.71 - 0.29 * narrow * (1 - landing))
+    const cx = lerp(followed.x, target.x - 0.55 * (1 - narrow), homeBlend)
+    camera.position.set(cx, 0.92 + reach * sin(elevation), followed.z + reach * cos(elevation))
+    camera.rotation.set(-tilt, 0, 0, 'YXZ')
+    camera.fov = 51 + 13 * narrow
+    camera.updateProjectionMatrix()
+    const fx = lerp(player.x + 0.033 * sin(1.51 * t), landingX, landing)
+    const fz = lerp(player.z + 0.018 * cos(t * 1.98), target.z + 1.15, landing)
+    const fy = lerp(rise, 2.14 + 0.055 * sin(t * 1.44), landing)
+    spirit.object.position.set(fx, fy, fz)
+    spirit.object.scale.setScalar((1.4 + above * 1.63 + landing * 1.14) * (1 + narrow * 0.51))
+    bank = lerp(bank, s.vx / 3.1, 1 - exp(-dt * 12))
+    if (s.vx || s.vz) {
+      const angle = Math.atan2(-s.vx, -s.vz)
+      const diff = angle - heading
+      heading += Math.atan2(Math.sin(diff), Math.cos(diff)) * (still ? 1 : 1 - exp(-dt * 18))
+    }
+    const facing = Math.atan2(sin(heading), cos(heading))
+    spirit.object.rotation.set(-tilt, 0, facing * (1 - landing), 'XYZ')
+    globals.time.value = t
+    globals.homeReveal.value = reveal
+    elder.visible = reveal > 0
+    globals.pulse.value = spirit.update(t, bank * 0.26)
     // Render from below the creek with pitch inverted. The water is only
     // visible on camera layer 1, so this pass sees the banks and canopy alone.
     virtual.projectionMatrix.copy(camera.projectionMatrix)
-    virtual.position.set(cx, -cy, -d)
-    virtual.rotation.set(-pitch, -yaw, 0, 'YXZ')
+    virtual.position.copy(camera.position)
+    virtual.position.y *= -1
+    virtual.rotation.set(tilt, 0, 0, 'YXZ')
     renderer.setRenderTarget(reflection)
     renderer.clear()
     renderer.render(world, virtual)
@@ -240,18 +239,11 @@ export async function createForest(canvas, context) {
     renderer.clear()
     renderer.render(world, camera)
     renderer.setRenderTarget(bloom)
-    renderer.render(highlight, camera)
-    renderer.setRenderTarget(soft)
-    renderer.render(scatter, camera)
+    renderer.render(high, camera)
     renderer.setRenderTarget(null)
     renderer.clear()
     renderer.render(finish, camera)
     renderer.render(spirit.object, camera)
   }
-  return {
-    resize,
-    render,
-    ripple: (x, y) => disturb(camera, x, y),
-    pick: (x, y) => props.pick(camera, x, y),
-  }
+  return { resize, render, ripple: (x, y) => disturb(camera, x, y) }
 }
