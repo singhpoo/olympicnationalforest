@@ -10,13 +10,29 @@ export function seeded(seed) {
   }
 }
 
+const sunbeamsGLSL = `
+  uniform sampler2D noiseMap;
+  uniform float time;
+  vec3 sunbeams(vec3 ray, float depth) {
+    // Sample slanting pools of light where the view ray crosses a thin veil of mist.
+    float lightZ = 4.4 + 2.*sin(cameraPosition.z*.35);
+    float plane = lightZ / max(.1,-ray.z);
+    vec3 point = cameraPosition+ray*plane;
+    float axis = point.x+.76*point.y+.09*point.z;
+    float haze = exp(-.24*pow(abs(axis-.8),2.));
+    float bands = texture2D(noiseMap,vec2(axis*.011+.0003*time,.3)).g;
+    bands += .25*texture2D(noiseMap,vec2(axis*.056-.0001*time,.34)).g;
+    float glow = smoothstep(plane-1.,plane+5.,depth) * smoothstep(.2,4.,point.y);
+    return vec3(.346,.258,.135)*bands*glow*haze;
+  }`
+
 // Distant detail sits beyond the navigable grove. Project angular coordinates
 // into the painted valley so the horizon stays put when the camera dips.
-function valley(scene, texture) {
+function valley(scene, texture, globals) {
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(85, 48, 32),
     new THREE.ShaderMaterial({
-      uniforms: { forest: { value: texture } },
+      uniforms: { ...globals, forest: { value: texture } },
       side: THREE.BackSide,
       vertexShader: `
       varying vec3 ray;
@@ -26,6 +42,7 @@ function valley(scene, texture) {
       }`,
       fragmentShader: `
       ${hazeGLSL}
+  ${sunbeamsGLSL}
       varying vec3 ray;
       uniform sampler2D forest;
       void main(){
@@ -33,7 +50,9 @@ function valley(scene, texture) {
         vec2 uv = vec2(.54 + atan(dir.x,-dir.z)*.425 + .009*cameraPosition.x,
                        .35 + asin(dir.y)*.96+cameraPosition.y*.012);
         vec3 c = texture2D(forest,uv).rgb;
-        c = mix(fogColor(dir),c,.60*smoothstep(.02,.34,dir.y));
+        float reveal = smoothstep(18.,32.,-cameraPosition.z);
+        float trees = mix(.055,.62,reveal)*smoothstep(.02,.34,dir.y);
+        c = mix(fogColor(dir),c,trees)+sunbeams(dir,85.);
         gl_FragColor = vec4(c,1.);
       }`,
     }),
@@ -55,8 +74,9 @@ const leafVertex = `
   }`
 const leafFragment = `
   ${hazeGLSL}
-  uniform sampler2D art, noiseMap;
-  uniform float time, pulse;
+  ${sunbeamsGLSL}
+  uniform sampler2D art;
+  uniform float pulse;
   uniform vec3 fly;
   varying vec3 shade, world;
   varying vec2 tc;
@@ -109,21 +129,12 @@ const leafFragment = `
       fog *= 1.-.52*smoothstep(.12,2.4,world.y)*(1.-smoothstep(11.,24.,depth));
     #endif
     c = mix(c,mist,min(1.,fog));
-    // Sample slanting pools of light where the view ray crosses a thin veil of mist.
-    float lightZ = 4.4 + 2.*sin(cameraPosition.z*.35);
-    float plane = lightZ / max(.1,-ray.z);
-    vec3 point = cameraPosition+ray*plane;
-    float axis = point.x+.76*point.y+.09*point.z;
-    float haze = exp(-.24*pow(abs(axis-.8),2.));
-    float bands = texture2D(noiseMap,vec2(axis*.011+.0003*time,.3)).g;
-    bands += .25*texture2D(noiseMap,vec2(axis*.056-.0001*time,.34)).g;
-    float glow = smoothstep(plane-1.,plane+5.,depth) * smoothstep(.2,4.,point.y);
-    c += vec3(.346,.258,.135)*bands*glow*haze;
+    c += sunbeams(ray,depth);
     gl_FragColor = vec4(c,1.);
   }`
 
 export function grove(scene, textures, globals) {
-  valley(scene, textures.vista)
+  valley(scene, textures.vista, globals)
   const rand = seeded(2103)
   const range = (a, b) => a + (b - a) * rand()
   const groups = new Map()
