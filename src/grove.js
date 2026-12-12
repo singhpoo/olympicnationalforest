@@ -82,6 +82,12 @@ const leafFragment = `
       alpha *= smoothstep(0.,.14,1.-tc.x) * smoothstep(0.,.06,tc.x);
       alpha *= smoothstep(0.,.07,1.-tc.y+sin(76.*tc.x)*.009);
     #endif
+    #ifdef BOUGH
+      // Break up the straight crop across the uppermost fern tips.
+      float rim = .013*sin(93.*tc.x)+.009*sin(222.*tc.x)+.005*cos(537.*tc.x);
+      alpha *= smoothstep(.028,.081,1.-tc.y+rim);
+      alpha *= smoothstep(0.,.023,tc.x);
+    #endif
     if(alpha<.32) discard;
     vec3 offset = world-cameraPosition;
     float depth = length(offset);
@@ -119,6 +125,45 @@ const leafFragment = `
     c = mix(c,mist,min(1.,fog));
     gl_FragColor = vec4(c,1.);
   }`
+
+// Sample the centre of the actual spruce mesh at this height. Its rows
+// include the lean, bark curvature, rotation and stretched upper trunk.
+function barkAt(trunk, y) {
+  const { widthSegments, heightSegments } = trunk.parameters
+  const stride = widthSegments + 1
+  const pos = trunk.attributes.position
+  const middle = (row) => {
+    const left = row * stride + Math.floor(widthSegments / 2)
+    return new THREE.Vector3()
+      .fromBufferAttribute(pos, left)
+      .lerp(new THREE.Vector3().fromBufferAttribute(pos, left + 1), (widthSegments % 2) / 2)
+  }
+  let row = 0
+  while (row < heightSegments - 1 && pos.getY((row + 1) * stride) > y) row++
+  const top = middle(row)
+  const bottom = middle(row + 1)
+  return top.lerp(bottom, (top.y - y) / (top.y - bottom.y))
+}
+
+// The cut end of the artwork is always u=1, including on mirrored trees.
+// Tuck that edge behind the bark and ease the correction out toward the tip
+// so the original canopy silhouette and moss over the creek stay in place.
+function attachBough(trunk, branch) {
+  const { widthSegments, heightSegments } = branch.parameters
+  const { position, uv } = branch.attributes
+  for (let row = 0; row <= heightSegments; row++) {
+    const first = row * (widthSegments + 1)
+    const root = first + widthSegments
+    const bark = barkAt(trunk, position.getY(root))
+    const dx = bark.x - position.getX(root)
+    const dz = bark.z - 0.09 - position.getZ(root)
+    for (let i = first; i <= root; i++) {
+      const t = THREE.MathUtils.smoothstep(uv.getX(i), 0, 1)
+      position.setX(i, position.getX(i) + dx * t)
+      position.setZ(i, position.getZ(i) + dz * t)
+    }
+  }
+}
 
 export function grove(scene, textures, globals) {
   valley(scene, textures.vista, globals)
@@ -179,6 +224,7 @@ export function grove(scene, textures, globals) {
     const key = kind + '_' + Math.floor(d / 11)
     if (!groups.has(key)) groups.set(key, { kind, geos: [] })
     groups.get(key).geos.push(geo)
+    return geo
   }
 
   for (const side of [-1, 1]) {
@@ -239,8 +285,19 @@ export function grove(scene, textures, globals) {
     for (let d = 1; d < extent; d += range(1.83, 3.86)) {
       const x = shore(d, side) + side * range(4.9, 10.8)
       const w = range(2.6, 6.4)
-      grow('spruce', x, 0, d, w, range(10, 17), range(0.34, 0.66), rand() < 0.5, 0, range(-2, 2))
-      grow(
+      const trunk = grow(
+        'spruce',
+        x,
+        0,
+        d,
+        w,
+        range(10, 17),
+        range(0.34, 0.66),
+        rand() < 0.5,
+        0,
+        range(-2, 2),
+      )
+      const branch = grow(
         'bough',
         x - side * 2,
         range(3.9, 7.5),
@@ -252,6 +309,7 @@ export function grove(scene, textures, globals) {
         0,
         range(-2, 2),
       )
+      attachBough(trunk, branch)
     }
   }
 
@@ -264,7 +322,7 @@ export function grove(scene, textures, globals) {
       const lean = range(-1.52, 1.52)
       const bright = range(0.54, 0.96)
       const w = range(3.68, 5.44)
-      grow('spruce', x, -0.19, d, w, range(9, 14), bright, side < 0, -side * 0.15, lean)
+      const trunk = grow('spruce', x, -0.19, d, w, range(9, 14), bright, side < 0, -side * 0.15, lean)
       if (!open && (d < 6 || rand() < 0.59)) {
         grow(
           'maple',
@@ -282,7 +340,7 @@ export function grove(scene, textures, globals) {
       if (!open || rand() < 0.26) {
         const span = range(6.35, 8.9)
         const base = range(2.68, 4.15) + (open ? 2 : 0)
-        grow(
+        const branch = grow(
           'bough',
           x - side * 2.3,
           base,
@@ -294,6 +352,7 @@ export function grove(scene, textures, globals) {
           -side * 0.2,
           range(-0.77, 0.74),
         )
+        attachBough(trunk, branch)
       }
     }
     for (let d = 6; d < home; d += range(3.7, 9.5)) {
