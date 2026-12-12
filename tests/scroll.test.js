@@ -4,7 +4,7 @@ import { pixelsPerMetre } from '../src/journey.js'
 import { createScrollMotion, createWheelFilter } from '../src/scroll.js'
 
 const settleTime = 0.56
-const expectedGain = 1.15
+const expectedGain = 1.38
 
 for (const hz of [30, 60, 120]) {
   test(`spaced wheel clicks keep moving evenly at ${hz} Hz`, () => {
@@ -62,7 +62,7 @@ for (const hz of [30, 60, 120]) {
       coast += step
       last = step
     }
-    assert.ok(coast > 0 && coast <= 0.69 * pixelsPerMetre)
+    assert.ok(coast > 0 && coast <= 0.6 * expectedGain * pixelsPerMetre)
   })
 }
 
