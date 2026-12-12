@@ -4,6 +4,17 @@ import { pixelsPerMetre } from '../src/journey.js'
 import { createScrollMotion, createWheelFilter } from '../src/scroll.js'
 
 for (const hz of [30, 60, 120]) {
+  test(`a scroll accelerates from rest and finishes gently at ${hz} Hz`, () => {
+    const motion = createScrollMotion()
+    motion.add(95)
+    const frames = Array.from({ length: Math.ceil(0.21 * hz) }, () => motion.step(1 / hz))
+    const top = Math.max(...frames)
+    assert.ok(frames[0] > 0 && frames[0] < top * 0.4)
+    assert.ok(frames.at(-1) < top * 0.05)
+    assert.ok(Math.abs(frames.reduce((sum, value) => sum + value) - 95) < 1e-9)
+    assert.equal(motion.step(1 / hz), 0)
+  })
+
   test(`repeated flicks slow to a hover within 210 ms at ${hz} Hz`, () => {
     const motion = createScrollMotion()
     const filter = createWheelFilter()
@@ -26,6 +37,26 @@ for (const hz of [30, 60, 120]) {
     assert.ok(coast > 0 && coast <= 0.4 * pixelsPerMetre)
   })
 }
+
+test('a steady series of spaced scroll events produces even motion between events', () => {
+  const motion = createScrollMotion()
+  const steps = []
+  for (let frame = 0; frame < 60; frame++) {
+    if (frame % 3 === 0) motion.add(21)
+    const step = motion.step(1 / 60)
+    if (frame > 15) steps.push(step)
+  }
+  for (const step of steps) assert.ok(Math.abs(step - 7) < 0.25)
+})
+
+test('a slow drag stays responsive through small fluctuations and a sustained plateau', () => {
+  const filter = createWheelFilter()
+  const deltas = [42, 41, 40, 39, 39, 39, 39, 39]
+  deltas.forEach((deltaY, i) => assert.equal(filter({ deltaY, timeStamp: i * 16 }), deltaY))
+  const plateau = [28, 21, 16, 16, 16, 16, 16]
+  const result = plateau.map((deltaY, i) => filter({ deltaY, timeStamp: (i + deltas.length) * 16 }))
+  assert.equal(result.at(-1), 16)
+})
 
 test('small movements keep their distance and reversing discards the previous direction', () => {
   const motion = createScrollMotion()
@@ -75,7 +106,8 @@ test('a fast trackpad gesture changing to slower momentum events ends on release
 
 test('rounded momentum samples fade out and a gentle new swipe resumes travel', () => {
   const filter = createWheelFilter()
-  const values = [8, 7, 7, 6, 6, 5, 4, 3, 2, 1, 2, 3, 4]
+  const values = [8, 7, 7, 6, 6, 5, 5, 5, 4, 4, 4, 3, 3, 2, 2, 1, 1, 1, 2, 3, 4]
   const result = values.map((deltaY, i) => filter({ deltaY, timeStamp: i * 16 }))
-  assert.deepEqual(result.slice(5), [0, 0, 0, 0, 0, 0, 3, 4])
+  assert.ok(result.slice(5, -2).every((value) => value === 0))
+  assert.deepEqual(result.slice(-2), [3, 4])
 })

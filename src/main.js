@@ -25,31 +25,35 @@ let last = 0,
   mx = 0,
   my = 0
 let steering = 0
-let scrollPosition = 0
+let scrollPosition = scrollY
+let lastPagePosition = scrollY
 let soundOn = false
 
 function wake() {
   if (scene && !raf && !document.hidden) raf = requestAnimationFrame(draw)
 }
 
-function moveBy(pixels) {
-  // Keep subpixel steps without overriding native navigation or scroll restoration.
-  if (Math.abs(scrollY - scrollPosition) > 1) scrollPosition = scrollY
-  scrollPosition = limit(scrollPosition + pixels, 0, travel)
-  scrollTo({ top: scrollPosition, behavior: 'instant' })
+function updateScroll(pixels) {
+  // The browser rounds scrollTo to display pixels. Keep the exact position
+  // for the camera, syncing back only when the page moved independently.
+  if (scrollY !== lastPagePosition) scrollPosition = scrollY
+  if (pixels) {
+    scrollPosition = limit(scrollPosition + pixels, 0, travel)
+    scrollTo({ top: scrollPosition, behavior: 'instant' })
+  }
+  lastPagePosition = scrollY
 }
 
 function scrollInput(pixels) {
   if (!pixels) return
-  if (reduced.matches) moveBy(pixels)
+  if (reduced.matches) updateScroll(pixels)
   else motion.add(pixels)
   wake()
 }
 
 function draw(now) {
   raf = 0
-  const elapsed = Math.max(0, (now - last) / 1000)
-  const dt = Math.min(0.05, elapsed)
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
   last = now
   const quiet = reduced.matches
   const lateral = held('ArrowRight') - held('ArrowLeft')
@@ -59,12 +63,12 @@ function draw(now) {
     else taps.set(key, remaining - dt)
   }
   if (quiet || forward) motion.stop()
-  const pixels = forward ? forward * 2.15 * dt * pixelsPerMetre : motion.step(elapsed)
-  if (pixels) moveBy(pixels)
+  const pixels = forward ? forward * 2.15 * dt * pixelsPerMetre : motion.step(dt)
+  updateScroll(pixels)
   steering = limit(steering + lateral * dt * 2.36, -1.62, 1.62)
   const oldX = flight.x
   flight.x += (steering - flight.x) * (quiet ? 1 : 1 - Math.exp(-dt * 13))
-  flight.p = positionAtScroll(scrollY)
+  flight.p = positionAtScroll(scrollPosition)
   if (!quiet) {
     time += dt
     const damp = 1 - Math.exp(-dt * 5)
