@@ -26,30 +26,11 @@ function width(d) {
 export const shore = (d, side) => creek(d) + side * (width(d) + 0.16 * sin(1.5 * d + side * 2))
 export const elderX = creek(home) + 0.66
 
-// A critically damped spring with a bounded lead. A wheel notch, a long
-// trackpad swipe and keyboard travel all ease into the same camera motion.
-export function createGlide(position) {
-  let velocity = 0
-  return (target, dt, reduced = false) => {
-    const gap = target - position
-    if (reduced || gap === 0 || (abs(gap) < 0.0001 && abs(velocity) < 0.001)) {
-      position = target
-      velocity = 0
-      return position
-    }
-    const omega = 12
-    // A user can shorten a swipe while the camera is still catching up.
-    // Limit forward momentum to what the remaining distance can absorb.
-    if (velocity * gap > 0 && abs(velocity) > omega * abs(gap)) velocity = omega * gap
-    // Limit long flicks to about 5.5 m/s while keeping short nudges responsive.
-    const lead = 0.92
-    const error = -lead * Math.tanh(gap / lead)
-    const decay = Math.exp(-omega * dt)
-    const impulse = (velocity + omega * error) * dt
-    position += error * (decay - 1) + impulse * decay
-    velocity = (velocity - omega * impulse) * decay
-    return position
-  }
+// Use the browser's current offset so no travel is queued after a flick.
+export const pixelsPerMetre = 260
+export const travel = (finish - start) * pixelsPerMetre
+export function positionAtScroll(pixels) {
+  return start + max(0, min(pixels, travel)) / pixelsPerMetre
 }
 
 export function flightFrame({ p, x }, aspect, mx, my, t) {

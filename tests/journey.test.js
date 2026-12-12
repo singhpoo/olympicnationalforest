@@ -2,58 +2,35 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdditiveBlending, PerspectiveCamera, Vector3 } from 'three'
 import { createFirefly } from '../src/firefly.js'
-import { createGlide, creek, finish, flightFrame, shore, start } from '../src/journey.js'
+import { creek, finish, flightFrame, positionAtScroll, shore, start, travel } from '../src/journey.js'
+
+test('scroll distance maps directly to the creek in either direction, including after large flicks', () => {
+  for (const pixels of [0, 26, 5200, 260, 39000, 129.5, 0]) {
+    assert.equal(positionAtScroll(pixels), start + pixels / 260)
+  }
+})
+
+test('scrolling to either end or rubber-banding stays on the route', () => {
+  assert.equal(positionAtScroll(-100), start)
+  assert.equal(positionAtScroll(0), start)
+  assert.equal(positionAtScroll(travel), finish)
+  assert.equal(positionAtScroll(travel + 100), finish)
+})
 
 for (const hz of [30, 60, 120]) {
-  test(`short nudges and full-length travel settle in either direction at ${hz} Hz`, () => {
-    const dt = 1 / hz
-    const glide = createGlide(start)
-    let p = start
-    for (const target of [start + 0.08, finish, finish - 0.12, start]) {
-      const direction = Math.sign(target - p)
-      for (let i = 0; i < 120 * hz && Math.abs(p - target) > 1e-5; i++) {
-        const next = glide(target, dt)
-        const step = direction * (next - p)
-        assert.ok(step > 0 && step <= 5.6 * dt + 1e-9, `Step of ${step} m at ${p}`)
-        assert.ok(direction * (target - next) >= -1e-9, `Overshot ${target} m`)
-        p = next
+  test(`the firefly and camera stop immediately when scrolling stops at ${hz} Hz`, () => {
+    for (const pixels of [0, 5200, 1300, travel, travel - 260]) {
+      const p = positionAtScroll(pixels)
+      const stopped = flightFrame({ p, x: 0 }, 16 / 9, 0, 0, 0)
+      for (let i = 1; i <= hz * 3; i++) {
+        const flight = { p: positionAtScroll(pixels), x: 0 }
+        const frame = flightFrame(flight, 16 / 9, 0, 0, i / hz)
+        assert.equal(frame.fz, -p)
+        assert.equal(frame.d, stopped.d)
       }
-      assert.ok(Math.abs(p - target) < 1e-5, `Stopped at ${p} m before reaching ${target} m`)
     }
   })
 }
-
-test('reversing mid-glide stays in bounds and reduced motion clears any momentum', () => {
-  const glide = createGlide(start)
-  const dt = 1 / 60
-  let p = start
-  for (let i = 0; i < 120; i++) p = glide(finish, dt)
-  const turn = p
-  for (let i = 0; i < 60; i++) {
-    const next = glide(start, dt)
-    assert.ok(next >= start && next <= finish && Math.abs(next - p) <= 5.6 * dt + 1e-9)
-    p = next
-  }
-  assert.ok(p < turn)
-  assert.equal(glide(finish, dt, true), finish)
-  assert.equal(glide(finish, dt), finish)
-  assert.equal(glide(start, dt, true), start)
-})
-
-test('shortening a moving glide brakes at the new target in either direction', () => {
-  const dt = 1 / 60
-  for (const direction of [-1, 1]) {
-    const glide = createGlide((start + finish) / 2)
-    let p
-    for (let i = 0; i < 60; i++) p = glide(direction > 0 ? finish : start, dt)
-    const target = p + direction * 0.05
-    for (let i = 0; i < 120; i++) {
-      p = glide(target, dt)
-      assert.ok(direction * (target - p) >= -1e-9, `Crossed ${target} m at ${p} m`)
-    }
-    assert.ok(Math.abs(p - target) < 1e-5)
-  }
-})
 
 for (const aspect of [390 / 844, 1, 16 / 9]) {
   test(`the camera follows the creek continuously with the firefly visible at aspect ${aspect}`, () => {

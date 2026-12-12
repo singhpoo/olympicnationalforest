@@ -1,4 +1,4 @@
-import { start, finish, flightFrame, createGlide } from './journey.js'
+import { start, finish, flightFrame, pixelsPerMetre, travel, positionAtScroll } from './journey.js'
 import { createAudio } from './audio.js'
 
 const root = document.querySelector('#forest')
@@ -13,14 +13,8 @@ const held = (key) => Number(keys.has(key) || taps.has(key))
 const pointer = { x: 0, y: 0 }
 const limit = (value, lo, hi) => Math.max(lo, Math.min(hi, value))
 
-// Native scrolling also supports touch momentum, trackpads and Page Up/Down.
-// A fixed distance per metre keeps your place through viewport changes.
-const pixelsPerMetre = 260
-const travel = (finish - start) * pixelsPerMetre
 document.querySelector('main').style.setProperty('--travel', travel + 'px')
-const position = () => start + limit(scrollY, 0, travel) / pixelsPerMetre
-const glide = createGlide(position())
-const flight = { p: position(), x: 0 }
+const flight = { p: start, x: 0 }
 let scene, raf, touch
 let last = 0,
   time = 0,
@@ -47,18 +41,15 @@ function draw(now) {
     else taps.set(key, remaining - dt)
   }
   if (forward) {
-    keyboardPosition = limit(
-      (keyboardPosition ?? scrollY) + forward * 2.15 * dt * pixelsPerMetre,
-      0,
-      travel,
-    )
+    // Keep fractional key steps, but pick up any simultaneous wheel movement.
+    if (keyboardPosition === null || Math.abs(scrollY - keyboardPosition) > 1) keyboardPosition = scrollY
+    keyboardPosition = limit(keyboardPosition + forward * 2.15 * dt * pixelsPerMetre, 0, travel)
     scrollTo(0, keyboardPosition)
   } else keyboardPosition = null
   steering = limit(steering + lateral * dt * 2.36, -1.62, 1.62)
   const oldX = flight.x
   flight.x += (steering - flight.x) * (quiet ? 1 : 1 - Math.exp(-dt * 13))
-  const target = position()
-  flight.p = glide(target, dt, quiet)
+  flight.p = positionAtScroll(scrollY)
   if (!quiet) {
     time += dt
     const damp = 1 - Math.exp(-dt * 5)
@@ -68,7 +59,7 @@ function draw(now) {
   }
   const frame = flightFrame(flight, innerWidth / innerHeight, quiet ? 0 : mx, quiet ? 0 : my, time)
   scene.render(frame, time, quiet ? 0 : bank)
-  const away = target > start + 0.08 || Math.abs(steering) > 0.08
+  const away = flight.p > start + 0.08 || Math.abs(steering) > 0.08
   if (hint.inert !== away) {
     hint.inert = away
     hint.setAttribute('aria-hidden', String(away))
@@ -77,14 +68,13 @@ function draw(now) {
 }
 
 addEventListener('scroll', wake, { passive: true })
-hint.onclick = () => scrollBy({ top: innerHeight * 0.62, behavior: 'instant' })
+hint.onclick = () => scrollBy({ top: innerHeight * 0.62, behavior: reduced.matches ? 'instant' : 'smooth' })
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.altKey || e.ctrlKey || !scene) return
   if (e.key === 'Home' || e.key === 'End') {
     e.preventDefault()
     release()
     scrollTo(0, e.key === 'Home' ? 0 : travel)
-    flight.p = glide(position(), 0, true)
     wake()
     return
   }
@@ -199,7 +189,6 @@ async function init() {
   })
   canvas.addEventListener('webglcontextrestored', () => location.reload())
   hint.hidden = false
-  flight.p = glide(position(), 0, true)
   addEventListener('resize', resize)
   reduced.addEventListener('change', wake)
   resize()
