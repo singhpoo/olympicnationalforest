@@ -4,6 +4,23 @@ import { pixelsPerMetre } from '../src/journey.js'
 import { createScrollMotion, createWheelFilter } from '../src/scroll.js'
 
 for (const hz of [30, 60, 120]) {
+  test(`spaced wheel clicks keep moving evenly at ${hz} Hz`, () => {
+    for (const spacing of [0.1, 0.15, 0.183]) {
+      const motion = createScrollMotion()
+      const interval = Math.round(spacing * hz)
+      const speeds = []
+      for (let frame = 0; frame < 12 * interval; frame++) {
+        if (frame % interval === 0) motion.add(100)
+        const speed = (motion.step(1 / hz) * hz) / pixelsPerMetre
+        if (frame >= 6 * interval) speeds.push(speed)
+      }
+      const peak = Math.max(...speeds)
+      assert.ok(peak > 1 && Math.min(...speeds) > 0.8 * peak)
+      motion.step(0.21)
+      assert.equal(motion.step(1 / hz), 0)
+    }
+  })
+
   test(`a scroll accelerates from rest and finishes gently at ${hz} Hz`, () => {
     const motion = createScrollMotion()
     motion.add(95)
@@ -49,6 +66,35 @@ test('a steady series of spaced scroll events produces even motion between event
   for (const step of steps) assert.ok(Math.abs(step - 7) < 0.25)
 })
 
+test('a light, sustained drag never stalls when a browser omits momentum flags', () => {
+  for (const pattern of [
+    [2.2, 2.1, 2, 1.8],
+    [8.9, 8.3, 7.8, 7.2, 7.5, 8],
+  ]) {
+    const filter = createWheelFilter()
+    const motion = createScrollMotion()
+    for (let i = 0; i < 600; i++) {
+      const deltaY = pattern[i % pattern.length]
+      const pixels = filter({ deltaY, timeStamp: (i * 1000) / 120 })
+      assert.equal(pixels, deltaY)
+      motion.add(pixels)
+      assert.ok(motion.step(1 / 120) > 0)
+    }
+  }
+})
+
+test('minor input fluctuations during a continuous drag keep the camera speed steady', () => {
+  const motion = createScrollMotion()
+  const deltas = [16, 17, 16, 15, 14, 15, 16]
+  const speeds = []
+  for (let i = 0; i < 360; i++) {
+    if (i % 4 === 0) motion.add(deltas[(i / 4) % deltas.length])
+    const speed = (motion.step(1 / 120) * 120) / pixelsPerMetre
+    if (i >= 30) speeds.push(speed)
+  }
+  assert.ok(Math.min(...speeds) > 0.91 * Math.max(...speeds))
+})
+
 test('a slow drag stays responsive through small fluctuations and a sustained plateau', () => {
   const filter = createWheelFilter()
   const deltas = [42, 41, 40, 39, 39, 39, 39, 39]
@@ -71,6 +117,27 @@ test('small movements keep their distance and reversing discards the previous di
   motion.add(20)
   motion.stop()
   assert.equal(motion.step(0.016), 0)
+})
+
+test('one pixel of jitter does not stall a swipe, but a gentle reversal still works', () => {
+  const motion = createScrollMotion()
+  motion.add(95)
+  const speed = motion.step(0.06)
+  motion.add(-1)
+  assert.ok(motion.step(0.06) >= speed)
+  motion.add(30)
+  motion.add(-1)
+  motion.add(-1)
+  assert.equal(motion.step(0.21), -2)
+})
+
+test('a light follow-up gesture works after a brief pause in unmarked momentum', () => {
+  const filter = createWheelFilter()
+  let timeStamp = 0
+  for (const deltaY of [9, 13, 17, 14, 10, 7, 5, 4]) filter({ deltaY, timeStamp: (timeStamp += 12) })
+  assert.equal(filter({ deltaY: 4, timeStamp: timeStamp + 16 }), 0)
+  assert.equal(filter({ deltaY: 4, timeStamp: timeStamp + 71 }), 4)
+  assert.equal(filter({ deltaY: 4, timeStamp: timeStamp + 87 }), 4)
 })
 
 test('explicit trackpad phases take priority over estimated momentum', () => {
