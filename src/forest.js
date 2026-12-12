@@ -128,6 +128,7 @@ export async function createForest(canvas, context) {
     fly: { value: spirit.object.position },
     pulse: { value: 1 },
     noiseMap: { value: noiseTexture() },
+    vista: { value: textures.vista },
   }
   grove(world, textures, globals)
   const shoals = riverbed(world, textures, globals, seeded(7243))

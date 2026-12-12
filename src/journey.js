@@ -41,7 +41,9 @@ export function createGlide(position) {
     // A user can shorten a swipe while the camera is still catching up.
     // Limit forward momentum to what the remaining distance can absorb.
     if (velocity * gap > 0 && abs(velocity) > omega * abs(gap)) velocity = omega * gap
-    const error = -1.15 * Math.tanh(gap / 1.15)
+    // Limit long flicks to about 5.5 m/s while keeping short nudges responsive.
+    const lead = 0.92
+    const error = -lead * Math.tanh(gap / lead)
     const decay = Math.exp(-omega * dt)
     const impulse = (velocity + omega * error) * dt
     position += error * (decay - 1) + impulse * decay

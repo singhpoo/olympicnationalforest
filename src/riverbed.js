@@ -11,15 +11,33 @@ export const reaches = Array.from({ length: Math.ceil((extent - start) / reachLe
 }))
 export const shoalBounds = new THREE.Vector4(-10, start, 20, extent - start)
 
-// Also used by the water. The same air lies between the eye and the base of
-// each tree, its reflection, and the rocks, even at a long grazing angle.
+// The sky, foliage, rocks and water share the same distant canopy. Let every
+// surface disappear into it before the renderer drops a reach at 38 m.
 export const hazeGLSL = `
-  vec3 fogColor(vec3 ray){
-    float clearing=ray.x+.17+ray.y*.62;
-    return vec3(.036,.138,.187)+vec3(.094,.168,.189)*exp(-8.*clearing*clearing);
+  uniform sampler2D noiseMap, vista;
+  uniform float time;
+  float farFade(float depth){
+    return smoothstep(24.,36.,depth);
   }
-  float fogAmount(float depth){
-    return 1. - exp(-.0036*depth*depth);
+  vec3 fogColor(vec3 ray, float depth){
+    float clearing=ray.x+.17+ray.y*.62;
+    vec3 mist=vec3(.036,.138,.187)+vec3(.087,.155,.176)*exp(-7.*clearing*clearing);
+    // Only the farthest layers pick up the soft silhouettes in the valley.
+    if(depth<=12.) return mist;
+    vec2 uv=vec2(.54+atan(ray.x,-ray.z)*.425+.009*cameraPosition.x,
+                 .35+asin(clamp(ray.y,-1.,1.))*.96+abs(cameraPosition.y)*.012);
+    vec3 trees=textureLod(vista,uv,2.).rgb*vec3(.23,.48,.65);
+    float canopy=.32*smoothstep(-.14,.28,ray.y)*smoothstep(12.,34.,depth);
+    return mix(mist,trees,canopy);
+  }
+  float fogAmount(vec3 point, float depth){
+    // Sample broad, slowly drifting pockets halfway along the sightline.
+    vec2 midway=(cameraPosition.xz+point.xz)*.5;
+    float drift=texture2D(noiseMap,midway*.00045+time*vec2(.000024,.000009)).r;
+    float low=1.-smoothstep(.15,4.,point.y);
+    float density=.0025+.00065*low*(.65+.7*drift);
+    float path=max(0.,depth-1.15);
+    return mix(1.-exp(-density*path*path),1.,farFade(depth));
   }`
 
 function slope(side, from, to) {
@@ -136,7 +154,7 @@ export function riverbed(scene, textures, globals, random) {
       }`,
     fragmentShader: `
       varying vec3 point,normalW;
-      uniform sampler2D bed, noiseMap;
+      uniform sampler2D bed;
       uniform vec3 fly;
       uniform float pulse;
       ${hazeGLSL}
@@ -162,7 +180,7 @@ export function riverbed(scene, textures, globals, random) {
         c*=.55+.45*smoothstep(.0,.055,point.y);
         vec3 lamp=fly-point;
         c+=pulse*vec3(.11,.069,.02)/(.36+2.*dot(lamp,lamp));
-        gl_FragColor=vec4(mix(c,fogColor(ray),min(.98,fogAmount(depth))),1.);
+        gl_FragColor=vec4(mix(c,fogColor(ray,depth),fogAmount(point,depth)),1.);
       }`,
   })
   for (const group of terrain) {

@@ -15,7 +15,7 @@ const limit = (value, lo, hi) => Math.max(lo, Math.min(hi, value))
 
 // Native scrolling also supports touch momentum, trackpads and Page Up/Down.
 // A fixed distance per metre keeps your place through viewport changes.
-const pixelsPerMetre = 208
+const pixelsPerMetre = 260
 const travel = (finish - start) * pixelsPerMetre
 document.querySelector('main').style.setProperty('--travel', travel + 'px')
 const position = () => start + limit(scrollY, 0, travel) / pixelsPerMetre

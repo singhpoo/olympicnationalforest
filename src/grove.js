@@ -10,13 +10,11 @@ export function seeded(seed) {
   }
 }
 
-// Distant detail sits beyond the navigable grove. Project angular coordinates
-// into the painted valley so the horizon stays put when the camera dips.
-function valley(scene, texture, globals) {
+function valley(scene, globals) {
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(41, 48, 32),
     new THREE.ShaderMaterial({
-      uniforms: { ...globals, forest: { value: texture } },
+      uniforms: globals,
       side: THREE.BackSide,
       vertexShader: `
       varying vec3 ray;
@@ -27,16 +25,8 @@ function valley(scene, texture, globals) {
       fragmentShader: `
       ${hazeGLSL}
       varying vec3 ray;
-      uniform sampler2D forest;
       void main(){
-        vec3 dir = normalize(ray);
-        vec2 uv = vec2(.54 + atan(dir.x,-dir.z)*.425 + .009*cameraPosition.x,
-                       .35 + asin(dir.y)*.96+cameraPosition.y*.012);
-        vec3 c = texture2D(forest,uv).rgb;
-        float reveal = smoothstep(18.,32.,-cameraPosition.z) * .34 + .66 * smoothstep(214.,234.,-cameraPosition.z);
-        float trees = mix(.055,.62,reveal)*smoothstep(.02,.34,dir.y);
-        c = mix(fogColor(dir),c*vec3(.23,.48,.65),trees);
-        gl_FragColor = vec4(c,1.);
+        gl_FragColor = vec4(fogColor(normalize(ray),length(ray)),1.);
       }`,
     }),
   )
@@ -57,8 +47,6 @@ const leafVertex = `
   }`
 const leafFragment = `
   ${hazeGLSL}
-  uniform sampler2D noiseMap;
-  uniform float time;
   uniform sampler2D art;
   uniform float pulse;
   uniform vec3 fly;
@@ -114,15 +102,11 @@ const leafFragment = `
     c *= .55 + .45*contact;
     vec3 local = fly-world;
     c += pulse * warm * (.32*c.g+.074) / (.4+dot(local,local)*1.4);
-    float fog = fogAmount(depth);
-    vec3 mist = fogColor(ray);
-    float drift = texture2D(noiseMap, world.xz*.012+vec2(.001*time,0.)).r;
-    float low = (1.-smoothstep(.18,2.1,world.y))*drift;
-    fog += low*.18*smoothstep(5.,15.,depth);
+    float fog = fogAmount(world,depth);
     #ifdef ELDER
       fog *= 1.-.52*smoothstep(.12,2.4,world.y)*(1.-smoothstep(11.,24.,depth));
     #endif
-    c = mix(c,mist,min(1.,fog));
+    c = mix(c,fogColor(ray,depth),fog);
     gl_FragColor = vec4(c,1.);
   }`
 
@@ -166,7 +150,7 @@ function attachBough(trunk, branch) {
 }
 
 export function grove(scene, textures, globals) {
-  valley(scene, textures.vista, globals)
+  valley(scene, globals)
   const rand = seeded(2103)
   const range = (a, b) => a + (b - a) * rand()
   const groups = new Map()

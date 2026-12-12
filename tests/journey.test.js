@@ -14,7 +14,7 @@ for (const hz of [30, 60, 120]) {
       for (let i = 0; i < 120 * hz && Math.abs(p - target) > 1e-5; i++) {
         const next = glide(target, dt)
         const step = direction * (next - p)
-        assert.ok(step > 0 && step <= 8 * dt + 1e-9, `Step of ${step} m at ${p}`)
+        assert.ok(step > 0 && step <= 5.6 * dt + 1e-9, `Step of ${step} m at ${p}`)
         assert.ok(direction * (target - next) >= -1e-9, `Overshot ${target} m`)
         p = next
       }
@@ -31,7 +31,7 @@ test('reversing mid-glide stays in bounds and reduced motion clears any momentum
   const turn = p
   for (let i = 0; i < 60; i++) {
     const next = glide(start, dt)
-    assert.ok(next >= start && next <= finish && Math.abs(next - p) <= 8 * dt + 1e-9)
+    assert.ok(next >= start && next <= finish && Math.abs(next - p) <= 5.6 * dt + 1e-9)
     p = next
   }
   assert.ok(p < turn)

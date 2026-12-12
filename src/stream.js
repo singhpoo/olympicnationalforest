@@ -49,9 +49,9 @@ export function stream(scene, textures, mirror, globals, shoals) {
       }`,
     fragmentShader: `
       ${hazeGLSL}
-      uniform sampler2D bed, mirror, noiseMap, shoals;
+      uniform sampler2D bed, mirror, shoals;
       uniform vec4 shoalBounds;
-      uniform float time, pulse;
+      uniform float pulse;
       uniform vec3 fly, drops[4];
       varying vec4 screen;
       varying vec3 world;
@@ -113,7 +113,7 @@ export function stream(scene, textures, mirror, globals, shoals) {
         // Fresnel reflection: see through the shallows, see the forest farther away.
         float incidence = clamp(v.y+dot(v.xz,slope)*.28,0.,1.);
         float fresnel = .29 + .71*pow(1.-incidence,2.55);
-        vec3 water = mix(deep, reflected*vec3(.94,1.00,1.16), fresnel);
+        vec3 water = deep*(1.-fresnel);
         float crest = smoothstep(.186,.29,-slope.y+warp.x*.069);
         water += vec3(.48,.78,.93)*crest*(.21+.47*moon);
         water += vec3(.0,.03,.049)*(.36+.74*nearby);
@@ -127,11 +127,15 @@ export function stream(scene, textures, mirror, globals, shoals) {
         vec3 N = normalize(vec3(slope.x*.38,1.,slope.y*.63));
         float spec = pow(max(dot(H,N),0.), 195.);
         water += pulse * vec3(1.,.65,.17) * (spec * .88 + glow * .095);
-        water *= .25 + .75*shore;
-        water *= 1.-.54*smoothstep(.29,.57,stone);
+        float shade = (.25+.75*shore)*(1.-.54*smoothstep(.29,.57,stone));
+        water *= shade;
         water += vec3(.27,.47,.53) * wake * smoothstep(.58,1.,curl)*(.42+warp.g);
-        float mist = fogAmount(dist)*smoothstep(4.,14.,dist);
-        water = mix(water,fogColor(-v),mist);
+        // The mirror camera already sees mist along the reflected path.
+        // Only the bed and surface highlights need the full air layer here.
+        vec3 mist = fogColor(-v,dist);
+        float reflection = fresnel*shade;
+        water = mix(water,mist*(1.-reflection),fogAmount(world,dist));
+        water += reflection*mix(reflected*vec3(.94,1.,1.16),mist,farFade(dist));
         gl_FragColor = vec4(water,1.);
       }`,
   })
