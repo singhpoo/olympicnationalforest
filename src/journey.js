@@ -26,7 +26,7 @@ function width(d) {
 export const shore = (d, side) => creek(d) + side * (width(d) + 0.16 * sin(1.5 * d + side * 2))
 export const elderX = creek(home) + 0.66
 
-// Use the browser's current offset so no travel is queued after a flick.
+// The input handler eases the page offset. The camera follows it directly.
 export const pixelsPerMetre = 260
 export const travel = (finish - start) * pixelsPerMetre
 export function positionAtScroll(pixels) {

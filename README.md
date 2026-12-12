@@ -4,7 +4,7 @@ A full-screen, moonlit forest inspired by Washington’s Olympic Peninsula. Foll
 
 ## Explore
 
-- Scroll or swipe vertically to travel along the water. The firefly hovers in place as soon as the page stops scrolling. The small arrow at the entrance moves you upstream.
+- Scroll or swipe vertically to travel along the water. Release to ease into a hover. The small arrow at the entrance moves you upstream.
 - Hold ↑ or ↓ to travel upstream or downstream. Use ← and → or drag sideways on a touchscreen to steer between the banks.
 - Move the pointer to lean into the view. Click or tap the stream to make ripples.
 - Home and End jump to either end of the creek. The speaker toggles water, wind and occasional chimes. Sound starts off.
@@ -17,7 +17,7 @@ Run `npm test` for camera, movement and firefly tests. Run `npm run build` to cr
 
 ## Building on the scene
 
-- [main.js](src/main.js) maps document scrolling and steering to the fixed forest background. The scroll distance is set on `main` and can later be tied to story or résumé content. Reduced motion turns off idle animation, pointer sway and steering easing. A simpler illustrated view supports browsers without WebGL 2.
+- [main.js](src/main.js) handles steering and navigation. [scroll.js](src/scroll.js) filters trackpad momentum and eases wheel and touch input to rest over 210 ms. Where the browser provides no momentum flag, it estimates release from the timing and size of consecutive events. Reduced motion disables easing, idle animation and pointer sway. A simpler illustrated view supports browsers without WebGL 2.
 - [journey.js](src/journey.js) maps the current scroll position directly to the 233 m route and controls the camera. [forest.js](src/forest.js) renders the scene with Three.js and uses a second camera for the reflections.
 - [grove.js](src/grove.js) plants the forest along both banks. The textured trees are designed to be seen facing upstream. [riverbed.js](src/riverbed.js) and [stream.js](src/stream.js) shape the banks, shallows, submerged moss and current.
 - [firefly.js](src/firefly.js) builds the insect and animates its wings and light. [audio.js](src/audio.js) synthesizes the ambient sounds with Web Audio.

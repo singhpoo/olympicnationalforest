@@ -16,7 +16,7 @@ body {
 main {
   height: calc(100vh + var(--travel, 0px));
   height: calc(100dvh + var(--travel, 0px));
-  touch-action: pan-y pinch-zoom;
+  touch-action: pinch-zoom;
   overflow-anchor: none;
 }
 #forest,

@@ -18,7 +18,7 @@ test('scrolling to either end or rubber-banding stays on the route', () => {
 })
 
 for (const hz of [30, 60, 120]) {
-  test(`the firefly and camera stop immediately when scrolling stops at ${hz} Hz`, () => {
+  test(`hovering holds the firefly and camera at a fixed point along the creek at ${hz} Hz`, () => {
     for (const pixels of [0, 5200, 1300, travel, travel - 260]) {
       const p = positionAtScroll(pixels)
       const stopped = flightFrame({ p, x: 0 }, 16 / 9, 0, 0, 0)

@@ -1,5 +1,6 @@
 import { start, finish, flightFrame, pixelsPerMetre, travel, positionAtScroll } from './journey.js'
 import { createAudio } from './audio.js'
+import { createScrollMotion, createWheelFilter } from './scroll.js'
 
 const root = document.querySelector('#forest')
 const canvas = root.querySelector('canvas')
@@ -15,6 +16,8 @@ const limit = (value, lo, hi) => Math.max(lo, Math.min(hi, value))
 
 document.querySelector('main').style.setProperty('--travel', travel + 'px')
 const flight = { p: start, x: 0 }
+const motion = createScrollMotion()
+const wheelDelta = createWheelFilter()
 let scene, raf, touch
 let last = 0,
   time = 0,
@@ -22,16 +25,31 @@ let last = 0,
   mx = 0,
   my = 0
 let steering = 0
-let keyboardPosition = null
+let scrollPosition = 0
 let soundOn = false
 
 function wake() {
   if (scene && !raf && !document.hidden) raf = requestAnimationFrame(draw)
 }
 
+function moveBy(pixels) {
+  // Keep subpixel steps without overriding native navigation or scroll restoration.
+  if (Math.abs(scrollY - scrollPosition) > 1) scrollPosition = scrollY
+  scrollPosition = limit(scrollPosition + pixels, 0, travel)
+  scrollTo({ top: scrollPosition, behavior: 'instant' })
+}
+
+function scrollInput(pixels) {
+  if (!pixels) return
+  if (reduced.matches) moveBy(pixels)
+  else motion.add(pixels)
+  wake()
+}
+
 function draw(now) {
   raf = 0
-  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
+  const elapsed = Math.max(0, (now - last) / 1000)
+  const dt = Math.min(0.05, elapsed)
   last = now
   const quiet = reduced.matches
   const lateral = held('ArrowRight') - held('ArrowLeft')
@@ -40,12 +58,9 @@ function draw(now) {
     if (remaining <= dt) taps.delete(key)
     else taps.set(key, remaining - dt)
   }
-  if (forward) {
-    // Keep fractional key steps, but pick up any simultaneous wheel movement.
-    if (keyboardPosition === null || Math.abs(scrollY - keyboardPosition) > 1) keyboardPosition = scrollY
-    keyboardPosition = limit(keyboardPosition + forward * 2.15 * dt * pixelsPerMetre, 0, travel)
-    scrollTo(0, keyboardPosition)
-  } else keyboardPosition = null
+  if (quiet || forward) motion.stop()
+  const pixels = forward ? forward * 2.15 * dt * pixelsPerMetre : motion.step(elapsed)
+  if (pixels) moveBy(pixels)
   steering = limit(steering + lateral * dt * 2.36, -1.62, 1.62)
   const oldX = flight.x
   flight.x += (steering - flight.x) * (quiet ? 1 : 1 - Math.exp(-dt * 13))
@@ -68,9 +83,21 @@ function draw(now) {
 }
 
 addEventListener('scroll', wake, { passive: true })
+addEventListener(
+  'wheel',
+  (e) => {
+    // Own pixel scrolling from its first sample so the browser can't add a
+    // second fling. Keep native zoom, horizontal gestures and line/page wheels.
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.deltaMode !== 0 || !e.deltaY || !e.cancelable) return
+    e.preventDefault()
+    scrollInput(wheelDelta(e))
+  },
+  { passive: false },
+)
 hint.onclick = () => scrollBy({ top: innerHeight * 0.62, behavior: reduced.matches ? 'instant' : 'smooth' })
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.altKey || e.ctrlKey || !scene) return
+  if (e.key === 'PageUp' || e.key === 'PageDown' || e.key === ' ') motion.stop()
   if (e.key === 'Home' || e.key === 'End') {
     e.preventDefault()
     release()
@@ -94,19 +121,30 @@ addEventListener('keyup', (e) => keys.delete(e.key))
 function release() {
   keys.clear()
   taps.clear()
-  keyboardPosition = null
+  motion.stop()
   touch = null
 }
 addEventListener('blur', release)
 addEventListener('pointerdown', (event) => {
-  if (event.pointerType === 'touch' && event.isPrimary && !event.target.closest('button'))
-    touch = { left: event.clientX, top: event.clientY, origin: steering }
+  if (event.pointerType !== 'touch') return
+  motion.stop()
+  if (!event.isPrimary || event.target.closest('button')) {
+    touch = null
+    return
+  }
+  touch = { left: event.clientX, top: event.clientY, lastY: event.clientY, origin: steering }
 })
 addEventListener('pointermove', (event) => {
   if (event.pointerType === 'touch') {
     if (!touch || !event.isPrimary) return
     const dx = event.clientX - touch.left
-    if (Math.abs(dx) > Math.max(5, Math.abs(event.clientY - touch.top))) {
+    const dy = event.clientY - touch.top
+    if (!touch.axis && Math.max(Math.abs(dx), Math.abs(dy)) > 5)
+      touch.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+    if (touch.axis === 'y') {
+      scrollInput(touch.lastY - event.clientY)
+      touch.lastY = event.clientY
+    } else if (touch.axis === 'x') {
       steering = limit(touch.origin + (dx * 4) / innerWidth, -1.62, 1.62)
       wake()
     }
