@@ -3,11 +3,12 @@ import { grove, seeded } from './grove.js'
 import { stream } from './stream.js'
 import { createFirefly } from './firefly.js'
 import { riverbed } from './riverbed.js'
-import { clearings, smooth } from './journey.js'
+import { clearings, extent, smooth } from './journey.js'
+import { footbridge } from './bridge.js'
 
 async function loadTextures() {
   const loader = new THREE.TextureLoader()
-  const names = ['vista', 'maple', 'elder', 'spruce', 'sword', 'bank', 'bough', 'islet', 'bed', 'mycena']
+  const names = ['vista', 'maple', 'spruce', 'sword', 'bank', 'bough', 'islet', 'bed', 'mycena']
   const textures = {}
   await Promise.all(
     names.map(async (key) => {
@@ -70,7 +71,7 @@ function atmosphere(view, glow, soft, globals) {
     { base: { value: view.texture } },
   )
 
-  // Spread the glow of the lantern and the maple into the surrounding mist.
+  // Spread the glow of the lantern into the surrounding mist.
   const scatter = pass(
     `
     varying vec2 tc;
@@ -131,6 +132,7 @@ export async function createForest(canvas, context) {
     vista: { value: textures.vista },
   }
   grove(world, textures, globals)
+  footbridge(world, globals)
   const shoals = riverbed(world, textures, globals, seeded(7243))
   const disturb = stream(world, textures, reflection, globals, shoals)
   const reaches = world.children.filter((c) => c.geometry?.boundingBox)
@@ -141,7 +143,7 @@ export async function createForest(canvas, context) {
     [0.83, 0.82, 1.16],
     [0.97, 0.87, 1.11],
     [0.84, 0.94, 1.12],
-    [1.04, 1, 1],
+    [0.94, 0.98, 1.06],
   ].map((c) => new THREE.Vector3(...c))
   const { highlight, scatter, finish } = atmosphere(view, bloom, soft, globals)
 
@@ -165,10 +167,7 @@ export async function createForest(canvas, context) {
       if (-fz < center) break
       globals.grade.value.lerp(colors[i + 1], smooth(center, center + 14, -fz))
     }
-    for (const mesh of reaches) {
-      const box = mesh.geometry.boundingBox
-      mesh.visible = -box.min.z > d - 1 && -box.max.z < d + 38
-    }
+    positionReaches(reaches, d)
     camera.fov = fov
     camera.updateProjectionMatrix()
     camera.position.set(cx, cy, -d)
@@ -202,5 +201,16 @@ export async function createForest(canvas, context) {
     resize,
     render,
     ripple: (x, y) => disturb(camera, x, y),
+  }
+}
+
+// Each reach has a single mesh. Move the distant ones a whole lap while
+// they're out of sight, including in the reflected view.
+export function positionReaches(reaches, d) {
+  for (const mesh of reaches) {
+    const box = mesh.geometry.boundingBox
+    const shift = Math.round((d + box.min.z) / extent) * extent
+    mesh.position.z = -shift
+    mesh.visible = shift - box.min.z > d - 1 && shift - box.max.z < d + 38
   }
 }

@@ -1,6 +1,6 @@
 # Olympic rainforest artwork
 
-Generated with the built-in imagegen tool. The site uses WebP copies in `public/forest/`. Original PNGs are in the ignored local `art/` directory. The arch and briar prompts document older artwork that is no longer used in the forest.
+Generated with the built-in imagegen tool. The site uses WebP copies in `public/forest/`. Original PNGs are in the ignored local `art/` directory. The arch, elder and briar prompts document older artwork that is no longer used in the forest. The cedar footbridge uses procedural geometry and shading inspired by a hiking photo.
 
 ## vista.webp
 

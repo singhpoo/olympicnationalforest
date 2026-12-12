@@ -1,4 +1,13 @@
-import { start, finish, flightFrame, pixelsPerMetre, travel, positionAtScroll } from './journey.js'
+import {
+  start,
+  bridge,
+  extent,
+  flightFrame,
+  pixelsPerMetre,
+  travel,
+  positionAtScroll,
+  recenter,
+} from './journey.js'
 import { createAudio } from './audio.js'
 import { createScrollMotion, createWheelFilter, scrollGain } from './scroll.js'
 
@@ -14,7 +23,7 @@ const held = (key) => Number(keys.has(key) || taps.has(key))
 const pointer = { x: 0, y: 0 }
 const limit = (value, lo, hi) => Math.max(lo, Math.min(hi, value))
 
-document.querySelector('main').style.setProperty('--travel', travel + 'px')
+document.querySelector('main').style.setProperty('--travel', 3 * travel + 'px')
 const flight = { p: start, x: 0 }
 const motion = createScrollMotion()
 const wheelDelta = createWheelFilter()
@@ -36,9 +45,14 @@ function wake() {
 function updateScroll(pixels) {
   // The browser rounds scrollTo to display pixels. Keep the exact position
   // for the camera, syncing back only when the page moved independently.
-  if (scrollY !== lastPagePosition) scrollPosition = scrollY
-  if (pixels) {
-    scrollPosition = limit(scrollPosition + pixels, 0, travel)
+  if (scrollY !== lastPagePosition) {
+    scrollPosition = lastPagePosition = scrollY
+    // Let a native Page Up/Down animation finish before moving the scroll buffer.
+    if (!pixels && scrollY > 0 && scrollY < 3 * travel) return
+  }
+  const next = recenter(scrollPosition + pixels)
+  if (next !== scrollPosition) {
+    scrollPosition = next
     scrollTo({ top: scrollPosition, behavior: 'instant' })
   }
   lastPagePosition = scrollY
@@ -47,7 +61,7 @@ function updateScroll(pixels) {
 function scrollInput(pixels) {
   if (!pixels) return
   if (reduced.matches) updateScroll(pixels * scrollGain)
-  else motion.add(pixels, pixels > 0 ? travel - scrollPosition : scrollPosition)
+  else motion.add(pixels)
   wake()
 }
 
@@ -78,15 +92,18 @@ function draw(now) {
   }
   const frame = flightFrame(flight, innerWidth / innerHeight, quiet ? 0 : mx, quiet ? 0 : my, time)
   scene.render(frame, time, quiet ? 0 : bank)
-  const away = flight.p > start + 0.08 || Math.abs(steering) > 0.08
-  if (hint.inert !== away) {
-    hint.inert = away
-    hint.setAttribute('aria-hidden', String(away))
+  if (
+    !hint.inert &&
+    (Math.abs(scrollPosition - travel) > 0.08 * pixelsPerMetre || Math.abs(steering) > 0.08)
+  ) {
+    hint.inert = true
+    hint.setAttribute('aria-hidden', 'true')
   }
   if (!quiet || keys.size || taps.size) wake()
 }
 
 addEventListener('scroll', wake, { passive: true })
+addEventListener('scrollend', wake)
 addEventListener(
   'wheel',
   (e) => {
@@ -99,14 +116,21 @@ addEventListener(
   { passive: false },
 )
 hint.onclick = () => scrollBy({ top: innerHeight * 0.62, behavior: reduced.matches ? 'instant' : 'smooth' })
+
+function jumpTo(target) {
+  release()
+  scrollTo(0, travel + (target - start) * pixelsPerMetre)
+  wake()
+}
+const bridgeView = bridge.d - 0.55
+addEventListener('hashchange', () => jumpTo(location.hash === '#bridge' ? bridgeView : start))
 addEventListener('keydown', (e) => {
   if (e.metaKey || e.altKey || e.ctrlKey || !scene) return
   if (e.key === 'PageUp' || e.key === 'PageDown' || e.key === ' ') motion.stop()
   if (e.key === 'Home' || e.key === 'End') {
     e.preventDefault()
-    release()
-    scrollTo(0, e.key === 'Home' ? 0 : travel)
-    wake()
+    // With no endpoint, End frames the bridge from the downstream bend.
+    jumpTo(e.key === 'Home' ? start : bridgeView)
     return
   }
   if (!e.key.startsWith('Arrow')) return
@@ -199,11 +223,11 @@ function illustrated() {
   root.className = 'still'
   return {
     render({ fy }, t) {
-      const progress = (flight.p - start) / (finish - start)
+      const phase = (2 * Math.PI * (flight.p - start)) / extent
       light.style.left = 50 + 18 * flight.x + 2 * Math.sin(t * 1.4) + '%'
       light.style.top = 65 - 9 * (fy - 1) + '%'
-      vista.style.objectPosition = 52 + 12 * Math.sin(0.21 * flight.p) + '% center'
-      vista.style.transform = 'scale(' + (1 + progress * 0.32) + ')'
+      vista.style.objectPosition = 52 + 12 * Math.sin(9 * phase) + '% center'
+      vista.style.transform = 'scale(' + (1.16 - Math.cos(phase) * 0.16) + ')'
     },
   }
 }
@@ -231,6 +255,7 @@ async function init() {
   })
   canvas.addEventListener('webglcontextrestored', () => location.reload())
   hint.hidden = false
+  if (location.hash === '#bridge') jumpTo(bridgeView)
   addEventListener('resize', resize)
   reduced.addEventListener('change', wake)
   resize()

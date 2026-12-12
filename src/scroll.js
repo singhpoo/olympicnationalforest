@@ -43,7 +43,7 @@ export function createScrollMotion() {
     reversal = 0
   }
   return {
-    add(pixels, room = Infinity) {
+    add(pixels) {
       if (!pixels) return
       if (pending * pixels < 0) {
         // A stray pixel in a fast swipe shouldn't cancel the entire glide.
@@ -55,8 +55,7 @@ export function createScrollMotion() {
         pixels += reversal
         stop()
       } else reversal = 0
-      // Ease all the way to either end of the creek, even on a large swipe.
-      const available = Math.min(room / scrollGain, maxPending) - Math.abs(pending)
+      const available = maxPending - Math.abs(pending)
       if (available < 1e-7) return
       const distance = Math.sign(pixels) * Math.min(Math.abs(pixels), maxStep, available)
       const latest = strokes.at(-1)

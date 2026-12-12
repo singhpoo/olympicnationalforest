@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { elderX, shore, home, extent, clearingAt } from './journey.js'
+import { bridge, bridgeOffset, shore, extent, clearingAt, smooth } from './journey.js'
 import { hazeGLSL } from './riverbed.js'
 
 export function seeded(seed) {
@@ -42,8 +42,8 @@ const leafVertex = `
   void main(){
     tc = uv;
     shade = tint;
-    world = position;
-    gl_Position = projectionMatrix * viewMatrix * vec4(position,1.);
+    world = (modelMatrix * vec4(position,1.)).xyz;
+    gl_Position = projectionMatrix * viewMatrix * vec4(world,1.);
   }`
 const leafFragment = `
   ${hazeGLSL}
@@ -83,7 +83,7 @@ const leafFragment = `
     vec3 c = texel.rgb * shade;
     // Cool, dappled light under the canopy. Keep the warm edges on the moss.
     vec2 ground = world.xz + vec2(.66,-.16)*world.y;
-    float cloud = texture2D(noiseMap, ground*.006 + vec2(.00045*time,0.)).r;
+    float cloud = texture2D(noiseMap, ground*vec2(.006,repeatRate(.006)) + vec2(.00045*time,0.)).r;
     float moon = smoothstep(.32,.74,cloud);
     float light = max(0., c.r-.52*c.b);
     vec3 warm = vec3(1.,.67,.255);
@@ -91,10 +91,6 @@ const leafFragment = `
     c *= .72+.39*moon;
     c += vec3(.34,.56,.74)*light*(.18+.44*moon);
     c += warm*smoothstep(.38,.78,light)*(.09+.17*moon);
-    #ifdef ELDER
-      c = texel.rgb*vec3(.61,.70,.6);
-      c += vec3(.4,.218,.046)*smoothstep(.64,1.,texel.r);
-    #endif
     #ifdef MYCENA
       c = texel.rgb*vec3(.48,.9,1.06)+vec3(.015,.105,.12)*texel.b;
     #endif
@@ -103,9 +99,6 @@ const leafFragment = `
     vec3 local = fly-world;
     c += pulse * warm * (.32*c.g+.074) / (.4+dot(local,local)*1.4);
     float fog = fogAmount(world,depth);
-    #ifdef ELDER
-      fog *= 1.-.52*smoothstep(.12,2.4,world.y)*(1.-smoothstep(11.,24.,depth));
-    #endif
     c = mix(c,fogColor(ray,depth),fog);
     gl_FragColor = vec4(c,1.);
   }`
@@ -157,7 +150,7 @@ export function grove(scene, textures, globals) {
   // Curved bark, sloping roots and arched branches share a small set of
   // matte textures. Build them in world space and batch by species and reach.
   function grow(kind, x, base, d, w, h, brightness, flip = false, angle = 0, lean = 0) {
-    const large = ['maple', 'spruce', 'elder'].includes(kind)
+    const large = kind === 'maple' || kind === 'spruce'
     const segments = large ? 17 : 8
     const geo = new THREE.PlaneGeometry(1, 1, segments, large ? 18 : 5)
     const { uv, position } = geo.attributes
@@ -196,12 +189,14 @@ export function grove(scene, textures, globals) {
         dz += w * 0.095 * (1 - 4 * across * across)
         y += v * lean * across
       }
-      position.setXYZ(
-        i,
-        x + dx * Math.cos(angle) + dz * Math.sin(angle),
-        y,
-        -d + dz * Math.cos(angle) - dx * Math.sin(angle),
-      )
+      const wx = x + dx * Math.cos(angle) + dz * Math.sin(angle)
+      const wz = -d + dz * Math.cos(angle) - dx * Math.sin(angle)
+      if (kind === 'bank' || kind === 'sword') {
+        // Ease the planting down beside the trail so fronds frame the ends.
+        const verge = Math.abs(bridgeOffset(wx, -wz)) - bridge.width / 2
+        y -= smooth(0.68, -0.18, verge) * 1.22
+      }
+      position.setXYZ(i, wx, y, wz)
       tint.push(brightness * warm, brightness, brightness * (2 - warm))
     }
     geo.setAttribute('tint', new THREE.Float32BufferAttribute(tint, 3))
@@ -339,7 +334,7 @@ export function grove(scene, textures, globals) {
         attachBough(trunk, branch)
       }
     }
-    for (let d = 6; d < home; d += range(3.7, 9.5)) {
+    for (let d = 6; d < extent - 17; d += range(3.7, 9.5)) {
       const cluster = range(0.48, 1.02)
       if ((d > 38 && d < 73) || (d > 108 && d < 151) || (d > 186 && d < 228) || rand() < 0.21) {
         grow(
@@ -357,10 +352,18 @@ export function grove(scene, textures, globals) {
     }
   }
 
-  grow('elder', elderX, -0.17, home, 7.6, 7.46, 1)
-  grow('bank', elderX, -0.17, home - 0.8, 7.7, 1.17, 0.9, true)
-  grow('islet', elderX - 0.8, -0.14, home - 1.84, 3.73, 0.76, 0.79)
-  grow('islet', elderX + 1, -0.06, home - 2.38, 1.97, 0.47, 0.71, true)
+  // Frame the approaches with sword ferns. Vary each side so the two
+  // ends meet the sloping ground at their own height.
+  for (const side of [-1, 1]) {
+    for (const edge of [-1, 1]) {
+      const along = side * (bridge.length / 2 + range(0.08, 0.38))
+      const offset = edge * range(1.03, 1.35)
+      const x = bridge.x + along * Math.cos(bridge.angle) - offset * Math.sin(bridge.angle)
+      const d = bridge.d + along * Math.sin(bridge.angle) + offset * Math.cos(bridge.angle)
+      const base = side === 1 && edge === 1 ? 0.32 : 0.56
+      grow('sword', x, base, d, range(1.32, 1.78), range(0.85, 1.28), 0.91, side > 0, -side * 0.35)
+    }
+  }
 
   const materials = {}
   for (const { kind, geos } of groups.values()) {

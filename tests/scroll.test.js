@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { pixelsPerMetre } from '../src/journey.js'
+import { pixelsPerMetre, recenter, travel } from '../src/journey.js'
 import { createScrollMotion, createWheelFilter } from '../src/scroll.js'
 
 const settleTime = 0.56
@@ -142,18 +142,18 @@ test('one pixel of jitter does not stall a swipe, but a gentle reversal still wo
   assert.equal(motion.step(settleTime), -2 * expectedGain)
 })
 
-test('oversized swipes ease up to either endpoint and leave no travel on reversal', () => {
+test('recentering the page never truncates a glide or delays a reversal', () => {
   for (const direction of [-1, 1]) {
     const motion = createScrollMotion()
-    let room = 8
-    for (let frame = 0; frame < 40; frame++) {
-      motion.add(direction * 200, room)
-      room -= direction * motion.step(1 / 60)
-      assert.ok(room >= -1e-8)
-      if (frame === 12) assert.ok(room > 1)
-      if (frame === 26) assert.ok(room > 0 && room < 0.05)
+    const from = (direction > 0 ? 2.5 : 0.5) * travel - direction * 6
+    let page = from
+    motion.add(direction * 100)
+    for (let frame = 0; frame < 36; frame++) {
+      page = recenter(page + motion.step(1 / 60))
     }
-    assert.ok(Math.abs(room) < 1e-8)
+    const distance = (page - from) * direction
+    assert.ok(distance < 0)
+    assert.ok(Math.abs(distance + travel - 100 * expectedGain) < 1e-7)
     motion.add(-direction)
     assert.equal(motion.step(settleTime), -direction * expectedGain)
   }

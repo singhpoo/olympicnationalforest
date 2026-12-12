@@ -1,21 +1,26 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { shore, home, elderX, extent } from './journey.js'
+import { alongCreek, bridge, bridgeOffset, shore, extent, smooth, wrap } from './journey.js'
 
 // Match water and land batches so the camera can cull entire reaches upstream.
-const start = -2
-const reachLength = 12
-export const reaches = Array.from({ length: Math.ceil((extent - start) / reachLength) }, (_, i) => ({
-  from: start + i * reachLength,
-  to: Math.min(extent, start + (i + 1) * reachLength),
+const reachLength = 13
+export const reaches = Array.from({ length: Math.ceil(extent / reachLength) }, (_, i) => ({
+  from: i * reachLength,
+  to: Math.min(extent, (i + 1) * reachLength),
 }))
-export const shoalBounds = new THREE.Vector4(-10, start, 20, extent - start)
+export const shoalBounds = new THREE.Vector4(-10, 0, 20, extent)
 
 // The sky, foliage, rocks and water share the same distant canopy. Let every
 // surface disappear into it before the renderer drops a reach at 38 m.
 export const hazeGLSL = `
   uniform sampler2D noiseMap, vista;
   uniform float time;
+  // Use whole numbers of texture repeats and waves around the creek.
+  const float lap = ${extent.toFixed(1)};
+  const float tau = 6.28318530718;
+  float repeatRate(float rate){ return floor(rate*lap+.5)/lap; }
+  float waveRate(float rate){ return tau*repeatRate(rate/tau); }
+  float nearestReach(float z){ return z-lap*floor(z/lap+.5); }
   float farFade(float depth){
     return smoothstep(24.,36.,depth);
   }
@@ -33,7 +38,9 @@ export const hazeGLSL = `
   float fogAmount(vec3 point, float depth){
     // Sample broad, slowly drifting pockets halfway along the sightline.
     vec2 midway=(cameraPosition.xz+point.xz)*.5;
-    float drift=texture2D(noiseMap,midway*.00045+time*vec2(.000024,.000009)).r;
+    float angle=midway.y*tau/lap;
+    vec2 valley=vec2(midway.x*.00045,0.)+.019*vec2(cos(angle)-1.,sin(angle));
+    float drift=texture2D(noiseMap,valley+time*vec2(.000024,.000009)).r;
     float low=1.-smoothstep(.15,4.,point.y);
     float density=.0025+.00065*low*(.65+.7*drift);
     float path=max(0.,depth-1.15);
@@ -51,11 +58,21 @@ function slope(side, from, to) {
       const s = col / 22
       const offset = 1.2 * s + 12 * s * s - 0.35
       const x = bank + side * offset
-      const relief =
-        0.062 * Math.sin(7 * d + 2 * x) +
-        0.043 * Math.cos(d * 4.3 + x * 8.55) +
-        0.018 * Math.cos(d * 24 + x * 9)
-      const h = 0.36 * Math.atan(1.5 * offset) + 0.11 * offset + relief - 0.06
+      const relief = alongCreek(
+        d,
+        (s) =>
+          0.062 * Math.sin(7 * s + 2 * x) +
+          0.043 * Math.cos(s * 4.3 + x * 8.55) +
+          0.018 * Math.cos(s * 24 + x * 9),
+      )
+      let h = 0.36 * Math.atan(1.5 * offset) + 0.11 * offset + relief - 0.06
+      // Raise a short landing on either bank, level with the last planks.
+      const across =
+        side * ((x - bridge.x) * Math.cos(bridge.angle) + (d - bridge.d) * Math.sin(bridge.angle))
+      const path =
+        smooth(1.38, 0.45, Math.abs(bridgeOffset(x, d))) *
+        smooth(bridge.length / 2 - 0.95, bridge.length / 2 + 0.18, across)
+      h += path * Math.max(0, bridge.deck + relief * 0.3 - h)
       position.setXYZ(row * 23 + col, x, h, -d)
     }
   }
@@ -83,11 +100,11 @@ function joinSlopes(near, far) {
 // around them without iterating over every individual stone on every frame.
 export function riverbed(scene, textures, globals, random) {
   const terrain = reaches.map(({ from, to }) => [slope(-1, from, to), slope(1, from, to)])
-  for (let i = 1; i < terrain.length; i++) {
-    joinSlopes(terrain[i - 1][0], terrain[i][0])
-    joinSlopes(terrain[i - 1][1], terrain[i][1])
+  for (let i = 0; i < terrain.length; i++) {
+    joinSlopes(terrain.at(i - 1)[0], terrain[i][0])
+    joinSlopes(terrain.at(i - 1)[1], terrain[i][1])
   }
-  const batch = (d) => terrain[Math.floor((d - start) / reachLength)]
+  const batch = (d) => terrain[Math.floor(d / reachLength)]
   const density = Math.min(16, Math.floor(4096 / shoalBounds.w))
   const width = density * shoalBounds.z
   const height = Math.ceil(density * shoalBounds.w)
@@ -97,10 +114,10 @@ export function riverbed(scene, textures, globals, random) {
     const cy = (d - shoalBounds.y) * density - 0.5
     const sx = rx * density
     const sy = rz * density
-    for (let j = Math.max(0, Math.floor(cy - sy * 2.2)); j < Math.min(height, cy + sy * 2.2); j++) {
+    for (let j = Math.floor(cy - sy * 2.2); j < cy + sy * 2.2; j++) {
       for (let i = Math.max(0, Math.floor(cx - sx * 2.2)); i < Math.min(width, cx + sx * 2.2); i++) {
         const radius = Math.hypot((i - cx) / sx, (j - cy) / sy)
-        const index = j * width + i
+        const index = wrap(j, height) * width + i
         shoreMap[index] = Math.max(shoreMap[index], Math.max(0, 255 - radius * 118))
       }
     }
@@ -131,7 +148,7 @@ export function riverbed(scene, textures, globals, random) {
       rock(shore(d, s) - s * (random() ** 2 * 0.72), d, r)
     }
   }
-  for (let d = 3.6; d < home - 2; d += 1.8 + random() * 2.9) {
+  for (let d = 3.6; d < extent - 1; d += 1.8 + random() * 2.9) {
     const side = random() < 0.5 ? -1 : 1
     const offset = 0.64 + random() * 0.57
     const r = 0.24 + random() * 0.27
@@ -140,17 +157,15 @@ export function riverbed(scene, textures, globals, random) {
     rock(x - side * r, d + 0.14, r * 0.48)
     rock(x + side * r, d - 0.34, r * 0.36)
   }
-  // The elder's exposed roots rest on this stone beyond the final bend.
-  rock(elderX, home, 1.65)
   const material = new THREE.ShaderMaterial({
     uniforms: { ...globals, bed: { value: textures.bed } },
     side: THREE.DoubleSide,
     vertexShader: `
       varying vec3 point,normalW;
       void main(){
-        point=position;
+        point=(modelMatrix*vec4(position,1.)).xyz;
         normalW=normal;
-        gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+        gl_Position=projectionMatrix*viewMatrix*vec4(point,1.);
       }`,
     fragmentShader: `
       varying vec3 point,normalW;
@@ -166,8 +181,8 @@ export function riverbed(scene, textures, globals, random) {
         vec3 N=normalize(normalW);
         if (dot(N,ray)>0.) N=-N;
         vec2 p=point.xz+vec2(.65,1.2)*point.y;
-        vec3 tex=texture2D(bed,p*.46).rgb;
-        float grit=texture2D(noiseMap,p*.55).r;
+        vec3 tex=texture2D(bed,p*vec2(.46,repeatRate(.46))).rgb;
+        float grit=texture2D(noiseMap,p*vec2(.55,repeatRate(.55))).r;
         float moon=max(0.,dot(N,vec3(-.65,.62,-.43)));
         float moss=smoothstep(.53,.78,N.y+tex.g*.37+grit*.11-.19*cos(point.x*8.));
         vec3 c=vec3(.009,.023,.027)+tex*.19;
@@ -193,6 +208,7 @@ export function riverbed(scene, textures, globals, random) {
     for (const geo of group) geo.dispose()
   }
   const map = new THREE.DataTexture(shoreMap, width, height, THREE.RedFormat)
+  map.wrapT = THREE.RepeatWrapping
   map.magFilter = map.minFilter = THREE.LinearFilter
   map.needsUpdate = true
   return map

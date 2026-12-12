@@ -2,7 +2,16 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdditiveBlending, PerspectiveCamera, Vector3 } from 'three'
 import { createFirefly } from '../src/firefly.js'
-import { creek, finish, flightFrame, positionAtScroll, shore, start, travel } from '../src/journey.js'
+import {
+  creek,
+  extent,
+  flightFrame,
+  positionAtScroll,
+  recenter,
+  shore,
+  start,
+  travel,
+} from '../src/journey.js'
 
 test('scroll distance maps directly to the creek in either direction, including after large flicks', () => {
   for (const pixels of [0, 26, 5200, 260, 39000, 129.5, 0]) {
@@ -10,11 +19,34 @@ test('scroll distance maps directly to the creek in either direction, including 
   }
 })
 
-test('scrolling to either end or rubber-banding stays on the route', () => {
-  assert.equal(positionAtScroll(-100), start)
-  assert.equal(positionAtScroll(0), start)
-  assert.equal(positionAtScroll(travel), finish)
-  assert.equal(positionAtScroll(travel + 100), finish)
+test('forward and reverse scroll positions stay equivalent across laps and native page resets', () => {
+  for (const lap of [-500, -2, -1, 0, 1, 2, 500]) {
+    for (const pixels of [0, 12.5, 27500.75, travel - 2500]) {
+      const offset = pixels + lap * travel
+      const page = recenter(offset)
+      assert.ok(page >= travel * 0.5 && page < travel * 2.5)
+      for (const p of [offset, page])
+        assert.ok(Math.abs(positionAtScroll(p) - positionAtScroll(pixels)) < 1e-8)
+    }
+  }
+})
+
+test('the camera, firefly and both banks cross the join continuously in either direction', () => {
+  const epsilon = 0.0001
+  for (const x of [-1.62, 0, 1.62]) {
+    const view = (p) => flightFrame({ p, x }, 1, 0.3, 0.6, 71)
+    const before = view(extent - epsilon)
+    const after = view(epsilon)
+    for (const key of ['cx', 'cy', 'yaw', 'pitch', 'fx', 'fy']) {
+      assert.ok(Math.abs(before[key] - after[key]) < 2 * epsilon, key)
+    }
+    assert.ok(Math.abs(after.d - before.d + extent - 2 * epsilon) < 1e-10)
+    for (const side of [-1, 1]) {
+      const incoming = (shore(0, side) - shore(extent - epsilon, side)) / epsilon
+      const outgoing = (shore(epsilon, side) - shore(0, side)) / epsilon
+      assert.ok(Math.abs(incoming - outgoing) < 0.001)
+    }
+  }
 })
 
 for (const hz of [30, 60, 120]) {
@@ -36,12 +68,12 @@ for (const aspect of [390 / 844, 1, 16 / 9]) {
   test(`the camera follows the creek continuously with the firefly visible at aspect ${aspect}`, () => {
     const camera = new PerspectiveCamera(55, aspect, 0.04, 44)
     const point = new Vector3()
-    const steps = Math.ceil((finish - start) * 8)
+    const steps = Math.ceil(extent * 8)
     for (const x of [-1.62, 0, 1.62]) {
       for (const pointer of [-1, 0, 1]) {
         let previous
         for (let i = 0; i <= steps; i++) {
-          const p = start + (finish - start) * (i / steps)
+          const p = extent * (i / steps)
           const frame = flightFrame({ p, x }, aspect, pointer, pointer, i / 60)
           const { d, cx, cy, pitch, yaw, fov, fx, fy, fz } = frame
           const where = `p=${p}, x=${x}, pointer=${pointer}`

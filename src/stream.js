@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { shore, creek, extent } from './journey.js'
+import { shore, creek, bridge, bridgeOffset, extent, wrap } from './journey.js'
 import { hazeGLSL, reaches, shoalBounds } from './riverbed.js'
 
 // Curvilinear river coordinates let the current follow the bends. Use the
@@ -36,13 +36,17 @@ export function stream(scene, textures, mirror, globals, shoals) {
       shoals: { value: shoals },
       shoalBounds: { value: shoalBounds },
       drops: { value: drops },
+      crossing: {
+        value: new THREE.Vector4(bridge.x, -bridge.d, Math.sin(bridge.angle), Math.cos(bridge.angle)),
+      },
+      halfDeck: { value: bridge.width / 2 },
     },
     vertexShader: `
       varying vec4 screen;
       varying vec3 world;
       varying vec2 channel;
       void main() {
-        world = position;
+        world = (modelMatrix * vec4(position,1.)).xyz;
         channel = uv;
         screen = projectionMatrix * viewMatrix * vec4(world,1.);
         gl_Position = screen;
@@ -50,15 +54,15 @@ export function stream(scene, textures, mirror, globals, shoals) {
     fragmentShader: `
       ${hazeGLSL}
       uniform sampler2D bed, mirror, shoals;
-      uniform vec4 shoalBounds;
-      uniform float pulse;
+      uniform vec4 shoalBounds, crossing;
+      uniform float pulse, halfDeck;
       uniform vec3 fly, drops[4];
       varying vec4 screen;
       varying vec3 world;
       varying vec2 channel;
 
       float waves(vec2 p) {
-        return texture2D(noiseMap, p * .00390625).r - .5;
+        return texture2D(noiseMap, p * vec2(.00390625,1./lap)).r - .5;
       }
       float sq(float v){return v*v;}
       void main(){
@@ -68,15 +72,15 @@ export function stream(scene, textures, mirror, globals, shoals) {
         float nearby = 1.-smoothstep(5.,18.,dist);
         float shore = smoothstep(-.25, 1.28, channel.y);
         vec2 p = vec2(channel.x, world.z);
-        vec2 flow = p - vec2(.04 * sin(time + p.y * 2.), time*.31);
+        vec2 flow = p - vec2(.04 * sin(time + p.y * waveRate(2.)), time*.31);
         // Two wave trains travelling at different velocities and scales.
-        vec2 warp = texture2D(noiseMap, flow*.009).rg - .5;
+        vec2 warp = texture2D(noiseMap, flow*vec2(.009,repeatRate(.009))).rg - .5;
         vec2 shoalUV = (vec2(world.x,-world.z)-shoalBounds.xy)/shoalBounds.zw;
         float stone = texture2D(shoals,shoalUV).r;
         float wake = smoothstep(.02,.44,stone) * (1.-smoothstep(.46,.6,stone));
         float curl = sin(stone*55.+time*5.+warp.x*6.);
-        vec2 slope = (texture2D(noiseMap, (flow+warp*.138)*vec2(.042,.164)).rg - .5)*.43;
-        slope += (texture2D(noiseMap, (p-vec2(.1,.23)*time+warp*.085)*vec2(.091,.265)).rg-.5)*.33;
+        vec2 slope = (texture2D(noiseMap, (flow+warp*.138)*vec2(.042,repeatRate(.164))).rg - .5)*.43;
+        slope += (texture2D(noiseMap, (p-vec2(.1,.23)*time+warp*.085)*vec2(.091,repeatRate(.265))).rg-.5)*.33;
         slope += warp * .16;
         slope *= (.4 + nearby*.6) * (.85 + .5*(1.-shore));
         slope.y += wake * curl * .16;
@@ -84,6 +88,7 @@ export function stream(scene, textures, mirror, globals, shoals) {
           float age = time-drops[i].z;
           if(age >= 0. && age < 2.4) {
             vec2 delta = world.xz - drops[i].xy;
+            delta.y = nearestReach(delta.y);
             float radius = length(delta);
             float front = radius - age*.62;
             float wave = sin(front*63.)*exp(-43.*sq(front))*(1.-smoothstep(.1,2.4,age));
@@ -96,17 +101,17 @@ export function stream(scene, textures, mirror, globals, shoals) {
         vec3 reflected = texture2D(mirror,dir+offset).rgb;
         vec2 through = refract(-v, normalize(vec3(slope.x*.15,1.,slope.y*.29)), .751).xz;
         vec2 bottom = world.xz + through * .42;
-        bottom.x += sin(2.3*p.y-time*2.+bottom.x*8.)*.009;
-        vec3 rocks = texture2D(bed, bottom * vec2(.287,-.257)).rgb;
+        bottom.x += sin(waveRate(2.3)*p.y-time*2.+bottom.x*8.)*.009;
+        vec3 rocks = texture2D(bed, bottom * vec2(.287,-repeatRate(.257))).rgb;
         // Long fine filaments. Each clump remains attached at its upstream end.
-        float lane = bottom.x-.198*sin(p.y * 1.46+bottom.x) + slope.x*.079;
+        float lane = bottom.x-.198*sin(p.y * waveRate(1.46)+bottom.x) + slope.x*.079;
         float along = p.y + through.y * .25;
-        float clumps = waves(vec2(lane*4.,along*1.13)+55.) + .23*waves(bottom*9.);
-        float wisp = sin(along * 5.3 - time * 2.3 + lane * 2.)*.018;
-        float strand = lane + wisp + sin(along * 3. - time * 1.6)*.037;
-        float fibre = waves(vec2(strand*112.,along * 5.75))+ .5;
+        float clumps = waves(vec2(lane*4.,along)+55.) + .23*waves(bottom*9.);
+        float wisp = sin(along * waveRate(5.3) - time * 2.3 + lane * 2.)*.018;
+        float strand = lane + wisp + sin(along * waveRate(3.) - time * 1.6)*.037;
+        float fibre = waves(vec2(strand*112.,along * 6.))+ .5;
         float moss = smoothstep(.14,.46,clumps+fibre*.15) * (.44+.56*fibre);
-        float moon = .59 + waves(world.xz * 1.7 + 3.)*.55;
+        float moon = .59 + waves(world.xz * vec2(1.7,2.) + 3.)*.55;
         vec3 floorColor = mix(rocks*vec3(.8,1.06,.94),vec3(.36,.63,.12)*fibre,moss);
         floorColor *= (.24+.85*moon);
         vec3 deep = vec3(.001,.04,.062) + floorColor*vec3(.69,.78,.64);
@@ -117,9 +122,15 @@ export function stream(scene, textures, mirror, globals, shoals) {
         float crest = smoothstep(.186,.29,-slope.y+warp.x*.069);
         water += vec3(.48,.78,.93)*crest*(.21+.47*moon);
         water += vec3(.0,.03,.049)*(.36+.74*nearby);
-        float slit = p.x+.4+.36*sin(world.z*1.4);
+        float slit = p.x+.4+.36*sin(world.z*waveRate(1.4));
         float glints = exp(-sq(slit+slope.x*2.)*1.87)*smoothstep(.02,.23,-slope.y);
         water += vec3(.18,.39,.52)*glints*moon;
+        // The boards interrupt moonlight in the shallows. Their reflection
+        // still comes from the mirrored scene, distorted by the current.
+        vec2 delta = world.xz-crossing.xy;
+        delta.y = nearestReach(delta.y);
+        float shadow = abs(dot(delta,crossing.zw)+.12);
+        water *= .37+.63*smoothstep(halfDeck-.23,halfDeck+.45,shadow);
         // A broken path of honey-coloured light, brightest directly below the fly.
         vec3 toLamp = fly-world;
         float glow = 1./(.24 + dot(toLamp,toLamp)*2.8);
@@ -152,8 +163,8 @@ export function stream(scene, textures, mirror, globals, shoals) {
   return (camera, x, y) => {
     ray.setFromCamera({ x, y }, camera)
     if (!ray.ray.intersectPlane(surface, hit)) return
-    const d = -hit.z
-    if (d < shoalBounds.y || d > extent) return
+    const d = wrap(-hit.z, extent)
+    if (Math.abs(bridgeOffset(hit.x, d)) < bridge.width / 2) return
     if (hit.x > shore(d, -1) && hit.x < shore(d, 1)) {
       drops[next].set(hit.x, hit.z, globals.time.value)
       next = (next + 1) % drops.length
