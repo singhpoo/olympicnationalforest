@@ -1,0 +1,119 @@
+* {
+  box-sizing: border-box;
+}
+html {
+  scrollbar-width: none;
+  background: #040e0e;
+  color-scheme: dark;
+  overscroll-behavior-y: none;
+}
+::-webkit-scrollbar {
+  display: none;
+}
+body {
+  margin: 0;
+}
+main {
+  height: 960vh;
+  height: 960svh;
+  overflow-anchor: none;
+}
+#forest,
+#vista,
+canvas,
+#forest::after {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+}
+#forest {
+  overflow: hidden;
+}
+#vista {
+  object-fit: cover;
+  object-position: 53% center;
+}
+canvas {
+  opacity: 0;
+  transition: opacity 0.75s ease-out;
+}
+.live canvas {
+  opacity: 1;
+}
+#forest::after {
+  content: '';
+  background: radial-gradient(ellipse 82% 88%, transparent 36%, #00100e44 76%, #00080bb0);
+}
+#lantern {
+  display: none;
+  position: absolute;
+  width: 8px;
+  height: 10px;
+  background: #ffface;
+  border-radius: 50%;
+  box-shadow:
+    0 0 6px 3px #ffe28b,
+    0 0 20px 9px #ffbb39ad,
+    0 0 60px 29px #ffb32544;
+}
+.still #lantern {
+  display: block;
+}
+#wander {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  bottom: max(env(safe-area-inset-bottom), 3vh);
+  translate: -50% 0;
+  background: transparent;
+  padding: 12px 20px;
+  border: none;
+  cursor: pointer;
+  color: #fff1c6;
+  opacity: 0.74;
+  transition: opacity 0.5s;
+}
+#wander svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 2px 4px #03100d);
+  animation: beckon 3.4s ease-in-out infinite;
+}
+#wander:hover,
+#wander:focus-visible {
+  opacity: 1;
+}
+#wander:focus-visible {
+  outline: 1px solid currentColor;
+  border-radius: 50%;
+}
+#wander[aria-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+@keyframes beckon {
+  0%,
+  100% {
+    transform: translateY(-3px);
+    opacity: 0.68;
+  }
+  50% {
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #wander svg {
+    animation: none;
+  }
+  #wander,
+  canvas {
+    transition: none;
+  }
+}
