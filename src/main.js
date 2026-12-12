@@ -1,6 +1,6 @@
 import { start, finish, flightFrame, pixelsPerMetre, travel, positionAtScroll } from './journey.js'
 import { createAudio } from './audio.js'
-import { createScrollMotion, createWheelFilter } from './scroll.js'
+import { createScrollMotion, createWheelFilter, scrollGain } from './scroll.js'
 
 const root = document.querySelector('#forest')
 const canvas = root.querySelector('canvas')
@@ -46,8 +46,8 @@ function updateScroll(pixels) {
 
 function scrollInput(pixels) {
   if (!pixels) return
-  if (reduced.matches) updateScroll(pixels)
-  else motion.add(pixels)
+  if (reduced.matches) updateScroll(pixels * scrollGain)
+  else motion.add(pixels, pixels > 0 ? travel - scrollPosition : scrollPosition)
   wake()
 }
 

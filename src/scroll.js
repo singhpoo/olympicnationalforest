@@ -1,22 +1,34 @@
 import { pixelsPerMetre } from './journey.js'
 
-// At most 0.4 m of travel can remain after a flick.
-const maxPending = 0.4 * pixelsPerMetre
-const duration = 0.21
+// Blend strokes in input pixels so changing the pace preserves the timing
+// and the threshold for ignoring tiny trackpad reversals.
+export const scrollGain = 1.15
+const maxStep = 0.4 * pixelsPerMetre
+const maxPending = 0.6 * pixelsPerMetre
+const response = 0.21
+const settle = 0.56
 
 // Frequent samples overlap naturally. With slower wheel clicks, match the
 // acceleration and braking time to the overlap between successive clicks.
 function rampFraction(previous) {
-  if (!previous || previous.age < 0.084) return 0.06 / duration
-  return Math.max(0.03 / duration, Math.min(0.5, 1 - previous.age / duration))
+  if (!previous || previous.age < 0.084) return 0.06 / response
+  return Math.max(0.03 / response, Math.min(0.5, 1 - previous.age / response))
 }
 
-function unspent(t, ramp) {
+function unspent({ age, ramp }) {
+  // A quarter of the distance responds quickly to input. The rest follows
+  // a longer curve whose velocity and acceleration both reach zero at rest.
+  const t = age / settle
+  const glide = (1 - t) ** 5 * (1 + 5 * t + 15 * t * t)
+  if (age >= response) return 0.75 * glide
+
   // Integrate a smoothstep speed ramp at either end of a constant-speed glide.
-  const edge = Math.min(t, 1 - t)
+  const phase = age / response
+  const edge = Math.min(phase, 1 - phase)
   const u = Math.min(1, edge / ramp)
   const distance = (edge - ramp * u + ramp * u ** 3 * (1 - u / 2)) / (1 - ramp)
-  return t <= 0.5 ? 1 - distance : distance
+  const quick = phase <= 0.5 ? 1 - distance : distance
+  return 0.25 * quick + 0.75 * glide
 }
 
 export function createScrollMotion() {
@@ -31,7 +43,7 @@ export function createScrollMotion() {
     reversal = 0
   }
   return {
-    add(pixels) {
+    add(pixels, room = Infinity) {
       if (!pixels) return
       if (pending * pixels < 0) {
         // A stray pixel in a fast swipe shouldn't cancel the entire glide.
@@ -43,13 +55,14 @@ export function createScrollMotion() {
         pixels += reversal
         stop()
       } else reversal = 0
-      const next = Math.max(-maxPending, Math.min(maxPending, pending + pixels))
-      const distance = next - pending
-      if (!distance) return
+      // Ease all the way to either end of the creek, even on a large swipe.
+      const available = Math.min(room / scrollGain, maxPending) - Math.abs(pending)
+      if (available < 1e-7) return
+      const distance = Math.sign(pixels) * Math.min(Math.abs(pixels), maxStep, available)
       const latest = strokes.at(-1)
       if (latest?.age === 0) latest.distance += distance
       else strokes.push({ age: 0, distance, ramp: rampFraction(latest) })
-      pending = next
+      pending += distance
     },
     step(seconds) {
       if (!strokes.length || seconds <= 0) return 0
@@ -58,13 +71,13 @@ export function createScrollMotion() {
       let active = 0
       for (const stroke of strokes) {
         stroke.age += seconds
-        if (stroke.age >= duration) continue
-        pending += stroke.distance * unspent(stroke.age / duration, stroke.ramp)
+        if (stroke.age >= settle) continue
+        pending += stroke.distance * unspent(stroke)
         strokes[active++] = stroke
       }
       strokes.length = active
       if (!active) reversal = 0
-      return before - pending
+      return (before - pending) * scrollGain
     },
     stop,
   }
