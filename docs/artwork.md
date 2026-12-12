@@ -1,6 +1,6 @@
 # Olympic rainforest artwork
 
-Generated with the built-in imagegen tool. The site uses WebP copies in `public/forest/`. Uncompressed PNGs are in the ignored local `art/` directory.
+Generated with the built-in imagegen tool. The site uses WebP copies in `public/forest/`. Original PNGs are in the ignored local `art/` directory. The arch and briar prompts document older artwork that is no longer used in the forest.
 
 ## vista.webp
 

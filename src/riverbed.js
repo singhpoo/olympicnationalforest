@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { shore, creek, forks, islandWidth, home, elderX, extent } from './journey.js'
+import { shore, home, elderX, extent } from './journey.js'
 
 // Match water and land batches so the camera can cull entire reaches upstream.
 const start = -2
@@ -60,31 +60,6 @@ function joinSlopes(near, far) {
   }
 }
 
-// The middle 24 strips rise to a mossy spine. The last strip on each side
-// skirts below water so the banks meet both channels even at grazing angles.
-function island(center) {
-  const ridge = new THREE.PlaneGeometry(1, 1, 26, 140)
-  const pos = ridge.attributes.position
-  for (let row = 0; row <= 140; row++) {
-    const d = center + 7 - row / 10
-    const half = islandWidth(d)
-    const mid = creek(d)
-    for (let col = 0; col <= 26; col++) {
-      const u = (col - 13) / 12
-      const skirt = Math.abs(u) > 1
-      const x = mid + (skirt ? Math.sign(u) * (half + 0.14) : u * half)
-      const relief =
-        0.064 * Math.sin(2.4 * d + 3 * x) +
-        0.036 * Math.cos(6 * d - x * 7.6) +
-        0.015 * Math.sin(18 * d + x * 11)
-      const h = (0.65 + relief) * Math.min(1, half) * (1 - u * u)
-      pos.setXYZ(row * 27 + col, x, skirt ? -0.15 : h, -d)
-    }
-  }
-  ridge.computeVertexNormals()
-  return ridge
-}
-
 // Build banks and half-submerged stones in the same coordinates as the current.
 // Store the shape of the shoals once, so the shader can wrap the ripples
 // around them without iterating over every individual stone on every frame.
@@ -112,7 +87,7 @@ export function riverbed(scene, textures, globals, random) {
       }
     }
   }
-  // Only the upper caps break the water. Reuse their topology across the level.
+  // Only the upper caps break the water. Reuse their topology along the creek.
   const pebble = new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 1.7)
   const boulder = new THREE.SphereGeometry(1, 16, 7, 0, Math.PI * 2, 1.7)
   function rock(x, d, r) {
@@ -147,16 +122,7 @@ export function riverbed(scene, textures, globals, random) {
     rock(x - side * r, d + 0.14, r * 0.48)
     rock(x + side * r, d - 0.34, r * 0.36)
   }
-  for (const fork of forks) {
-    batch(fork.d).push(island(fork.d))
-    for (const side of [-1, 1]) {
-      for (let d = fork.d - 6.7; d < fork.d + 6.7; d += 0.39 + random() * 0.62) {
-        const x = creek(d) + side * (islandWidth(d) + random() * 0.23)
-        rock(x, d, 0.08 + 0.34 * random() ** 2)
-      }
-    }
-  }
-  // Fill the base of the final island.
+  // The elder's exposed roots rest on this stone beyond the final bend.
   rock(elderX, home, 1.65)
   const material = new THREE.ShaderMaterial({
     uniforms: { ...globals, bed: { value: textures.bed } },

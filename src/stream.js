@@ -1,30 +1,25 @@
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { shore, creek, islandWidth, extent } from './journey.js'
+import { shore, creek, extent } from './journey.js'
 import { hazeGLSL, reaches, shoalBounds } from './riverbed.js'
 
 // Curvilinear river coordinates let the current follow the bends. Use the
 // actual surface position for reflections, highlights and impact waves.
-function channel(side, from, to) {
+function channel(from, to) {
   const rows = Math.ceil((to - from) * 5)
-  const grid = new THREE.PlaneGeometry(1, 1, 16, rows)
+  const grid = new THREE.PlaneGeometry(1, 1, 32, rows)
   const { position, uv } = grid.attributes
   grid.deleteAttribute('normal')
   for (let row = 0; row <= rows; row++) {
     const d = to - (row / rows) * (to - from)
     const mid = creek(d)
-    const outer = (shore(d, side) - mid) * side
-    const half = islandWidth(d)
-    // Away from forks the halves touch. Underlap the new shore slightly at
-    // forks and shift each current's highlights into its own channel.
-    const inner = Math.max(0, half - 0.12)
-    const tip = 1.35 * (1 - THREE.MathUtils.smoothstep(half, 0, 0.38))
-    for (let col = 0; col <= 16; col++) {
-      const i = row * 17 + col
-      const t = side === 1 ? col / 16 : 1 - col / 16
-      const offset = inner + t * (outer + 0.55 - inner)
-      position.setXYZ(i, mid + side * offset, 0, -d)
-      uv.setXY(i, side * (offset - 2.15 * inner), Math.min(outer - offset, offset - half + tip))
+    const left = shore(d, -1)
+    const right = shore(d, 1)
+    // Extend the surface slightly under each bank to cover its uneven edge.
+    for (let col = 0; col <= 32; col++) {
+      const i = row * 33 + col
+      const x = left - 0.55 + (right - left + 1.1) * (col / 32)
+      position.setXYZ(i, x, 0, -d)
+      uv.setXY(i, x - mid, Math.min(x - left, right - x))
     }
   }
   return grid
@@ -141,13 +136,11 @@ export function stream(scene, textures, mirror, globals, shoals) {
       }`,
   })
   for (const { from, to } of reaches) {
-    const halves = [channel(-1, from, to), channel(1, from, to)]
-    const geometry = mergeGeometries(halves)
+    const geometry = channel(from, to)
     geometry.computeBoundingBox()
     const water = new THREE.Mesh(geometry, material)
     water.layers.set(1)
     scene.add(water)
-    for (const half of halves) half.dispose()
   }
   const ray = new THREE.Raycaster()
   const surface = new THREE.Plane(new THREE.Vector3(0, 1, 0))
@@ -156,7 +149,7 @@ export function stream(scene, textures, mirror, globals, shoals) {
     ray.setFromCamera({ x, y }, camera)
     if (!ray.ray.intersectPlane(surface, hit)) return
     const d = -hit.z
-    if (d < shoalBounds.y || d > extent || Math.abs(hit.x - creek(d)) < islandWidth(d)) return
+    if (d < shoalBounds.y || d > extent) return
     if (hit.x > shore(d, -1) && hit.x < shore(d, 1)) {
       drops[next].set(hit.x, hit.z, globals.time.value)
       next = (next + 1) % drops.length

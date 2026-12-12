@@ -3,26 +3,11 @@ import { grove, seeded } from './grove.js'
 import { stream } from './stream.js'
 import { createFirefly } from './firefly.js'
 import { riverbed } from './riverbed.js'
-import { createObjects } from './objects.js'
-import { smooth, forks, gateOffset, channelHalf, creek, clear } from './journey.js'
-import { unlocked } from './game.js'
+import { clearings, smooth } from './journey.js'
 
 async function loadTextures() {
   const loader = new THREE.TextureLoader()
-  const names = [
-    'vista',
-    'maple',
-    'elder',
-    'spruce',
-    'sword',
-    'bank',
-    'bough',
-    'islet',
-    'bed',
-    'arch',
-    'briar',
-    'mycena',
-  ]
+  const names = ['vista', 'maple', 'elder', 'spruce', 'sword', 'bank', 'bough', 'islet', 'bed', 'mycena']
   const textures = {}
   await Promise.all(
     names.map(async (key) => {
@@ -102,12 +87,10 @@ function atmosphere(view, glow, soft, globals) {
     varying vec2 tc;
     uniform sampler2D base, rays;
     uniform vec3 grade;
-    uniform float danger;
     void main() {
       vec3 c=texture2D(base,tc).rgb+texture2D(rays,tc).rgb;
       float lum=dot(c,vec3(.28,.61,.11));
       c=mix(vec3(lum),c,1.10)*grade;
-      c+=vec3(.32,.025,.06)*danger*smoothstep(.17,.69,length(tc-.5));
       c=1.04*c/(1.+max(c-.79,0.)*.79);
       float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00583))));
       gl_FragColor=vec4(c+(grain-.5)*.012,1.);
@@ -116,7 +99,6 @@ function atmosphere(view, glow, soft, globals) {
       base: { value: view.texture },
       rays: { value: soft.texture },
       grade: globals.grade,
-      danger: globals.danger,
     },
   )
   return { highlight, scatter, finish }
@@ -141,10 +123,7 @@ export async function createForest(canvas, context) {
   const world = new THREE.Scene()
   const spirit = createFirefly()
   const globals = {
-    homeReveal: { value: 0 },
-    archLight: { value: new THREE.Vector3() },
     grade: { value: new THREE.Vector3(1, 1, 1) },
-    danger: { value: 0 },
     time: { value: 0 },
     fly: { value: spirit.object.position },
     pulse: { value: 1 },
@@ -154,7 +133,6 @@ export async function createForest(canvas, context) {
   const shoals = riverbed(world, textures, globals, seeded(7243))
   const disturb = stream(world, textures, reflection, globals, shoals)
   const reaches = world.children.filter((c) => c.geometry?.boundingBox)
-  const props = createObjects(world)
   const colors = [
     [0.94, 0.98, 1.06],
     [0.82, 0.92, 1.19],
@@ -179,38 +157,24 @@ export async function createForest(canvas, context) {
     bloom.setSize(Math.ceil(width * 0.25), Math.ceil(height * 0.25))
     soft.setSize(bloom.width, bloom.height)
   }
-  function render({ cx, cy, d, pitch, yaw, fov, fx, fy, fz, landing }, time, bank, state) {
-    const reveal = unlocked(state)
-    const finalFork = forks.at(-1).d + clear
-    globals.homeReveal.value = reveal ? smooth(finalFork, finalFork + 5, state.p) : 0
-    const fork = forks[state.index]
-    if (fork && state.branch === fork.side) {
-      const gate = fork.d + gateOffset
-      const distance = gate - state.p
-      globals.archLight.value.set(
-        creek(gate) + fork.side * channelHalf,
-        -gate,
-        smooth(5.4, 1, distance) * smooth(-6, -2, distance),
-      )
-    } else globals.archLight.value.z = 0
-    globals.danger.value = state.fault
-    const chapter = state.index
-    const last = forks[chapter - 1]
-    globals.grade.value
-      .copy(colors[Math.max(0, chapter - 1)])
-      .lerp(colors[chapter], last ? smooth(9, 16, state.p - last.d) : 1)
+  function render({ cx, cy, d, pitch, yaw, fov, fx, fy, fz }, time, bank) {
+    // Let the tint change with the canopy, even when drifting downstream.
+    globals.grade.value.copy(colors[0])
+    for (const [i, center] of clearings.entries()) {
+      if (-fz < center) break
+      globals.grade.value.lerp(colors[i + 1], smooth(center, center + 14, -fz))
+    }
     for (const mesh of reaches) {
       const box = mesh.geometry.boundingBox
-      mesh.visible = (mesh.name !== 'home' || reveal) && -box.min.z > d - 1 && -box.max.z < d + 38
+      mesh.visible = -box.min.z > d - 1 && -box.max.z < d + 38
     }
     camera.fov = fov
     camera.updateProjectionMatrix()
     camera.position.set(cx, cy, -d)
     camera.rotation.set(pitch, -yaw, 0, 'YXZ')
     spirit.object.position.set(fx, fy, fz)
-    spirit.object.scale.setScalar((camera.aspect < 0.85 ? 1.68 : 1.34) + landing * 0.4)
+    spirit.object.scale.setScalar(camera.aspect < 0.85 ? 1.68 : 1.34)
     globals.time.value = time
-    props.update(state, time, spirit.object.position)
     globals.pulse.value = spirit.update(time, bank)
 
     // Render from below the creek with pitch inverted. The water is only
@@ -237,6 +201,5 @@ export async function createForest(canvas, context) {
     resize,
     render,
     ripple: (x, y) => disturb(camera, x, y),
-    pick: (x, y) => props.pick(camera, x, y),
   }
 }

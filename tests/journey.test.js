@@ -2,177 +2,94 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { AdditiveBlending, PerspectiveCamera, Vector3 } from 'three'
 import { createFirefly } from '../src/firefly.js'
-import { bestScore, newGame, scores, secrets, tick, unlocked } from '../src/game.js'
-import {
-  creek,
-  channelHalf,
-  gateOffset,
-  finish,
-  flightFrame,
-  forks,
-  islandWidth,
-  routeStart,
-  shore,
-  split,
-  start,
-} from '../src/journey.js'
+import { createGlide, creek, finish, flightFrame, shore, start } from '../src/journey.js'
 
-// All travel and pickups use the same four digital directions as the arrow keys.
-const steer = (s, x) => (Math.abs(x - s.x) < 0.067 ? 0 : Math.sign(x - s.x))
-function arrows(s, wrongTurn = false) {
-  const fork = forks[s.index]
-  if (!fork || s.returning || s.branch) return { x: steer(s, 0), z: 1 }
-  const target = s.treasures[s.index]
-    ? fork.side * (wrongTurn && !s.lost ? -1 : 1)
-    : secrets[s.index].side * 1.35
-  return { x: steer(s, target), z: 1 }
-}
-
-function cameraCheck(aspect, pointer, dt) {
-  const camera = new PerspectiveCamera(55, aspect, 0.04, 44)
-  const point = new Vector3()
-  let previous
-  return (s) => {
-    const frame = flightFrame(s, aspect, pointer, 1, s.time)
-    const { d, cx, cy, yaw, pitch, fov, fx, fy, fz } = frame
-    camera.position.set(cx, cy, -d)
-    camera.rotation.set(pitch, -yaw, 0, 'YXZ')
-    camera.fov = fov
-    camera.updateProjectionMatrix()
-    camera.updateMatrixWorld()
-    point.set(fx, fy, fz).project(camera)
-    const where = `aspect=${aspect}, p=${s.p}`
-    assert.ok(Math.abs(point.x) < 0.98 && Math.abs(point.y) < 0.98 && Math.abs(point.z) < 1, where)
-    assert.ok(fx > shore(-fz, -1) && fx < shore(-fz, 1) && fy > 0, where)
-    assert.ok(Math.abs(fx - creek(-fz)) >= islandWidth(-fz), where)
-    // Leave headroom for the faster automatic flight back from a wrong turn.
-    if (previous) {
-      assert.ok(Math.hypot(cx - previous.cx, cy - previous.cy, d - previous.d) < 6 * dt, where)
-      assert.ok(Math.abs(yaw - previous.yaw) < 2 * dt, where)
-    }
-    previous = frame
-  }
-}
-
-for (const hz of [30, 60]) {
-  for (const wrong of [false, true]) {
-    test(`${hz} Hz complete flight ${wrong ? 'with a wrong turn and recovery' : 'without a wrong turn'}`, () => {
-      const s = newGame()
-      const dt = 1 / hz
-      const desktop = cameraCheck(16 / 9, wrong ? -1 : 1, dt)
-      const phone = cameraCheck(390 / 844, wrong ? 1 : -1, dt)
-      const events = []
-      for (let i = 0; i < hz * 300 && s.phase !== 'won'; i++) {
-        tick(s, arrows(s, wrong), dt)
-        for (const { type } of s.events) {
-          events.push(type)
-          if (type === 'retry') {
-            assert.equal(s.index, 0)
-            assert.equal(s.branch, 0)
-            assert.ok(s.p < forks[0].d + split)
-            assert.equal(s.points, scores.treasure)
-          }
-        }
-        desktop(s)
-        phone(s)
+for (const hz of [30, 60, 120]) {
+  test(`short nudges and full-length travel settle in either direction at ${hz} Hz`, () => {
+    const dt = 1 / hz
+    const glide = createGlide(start)
+    let p = start
+    for (const target of [start + 0.08, finish, finish - 0.12, start]) {
+      const direction = Math.sign(target - p)
+      for (let i = 0; i < 120 * hz && Math.abs(p - target) > 1e-5; i++) {
+        const next = glide(target, dt)
+        const step = direction * (next - p)
+        assert.ok(step > 0 && step <= 8 * dt + 1e-9, `Step of ${step} m at ${p}`)
+        assert.ok(direction * (target - next) >= -1e-9, `Overshot ${target} m`)
+        p = next
       }
-      assert.equal(s.phase, 'won')
-      assert.equal(s.p, finish)
-      assert.ok(unlocked(s))
-      assert.equal(s.lost, Number(wrong))
-      assert.equal(s.treasures.filter(Boolean).length, 6)
-      const count = (name) => events.filter((event) => event === name).length
-      assert.equal(count('lost'), s.lost)
-      assert.equal(count('retry'), s.lost)
-      assert.equal(count('treasure'), 6)
-      assert.equal(count('fork'), 6)
-      assert.equal(count('home'), 1)
-      assert.equal(s.points, bestScore)
-      assert.equal(s.points, 1400)
-      tick(s, { x: 1, z: -1 }, dt)
-      assert.equal(s.points, bestScore)
-      assert.equal(s.p, finish)
-      assert.deepEqual(s.events, [])
-    })
-  }
+      assert.ok(Math.abs(p - target) < 1e-5, `Stopped at ${p} m before reaching ${target} m`)
+    }
+  })
 }
 
-function until(s, stop, input) {
-  for (let i = 0; i < 60 * 45 && !stop(); i++) tick(s, input(), 1 / 60)
-  assert.ok(stop(), `Timed out at ${s.p} m in ${s.phase}`)
-}
+test('reversing mid-glide stays in bounds and reduced motion clears any momentum', () => {
+  const glide = createGlide(start)
+  const dt = 1 / 60
+  let p = start
+  for (let i = 0; i < 120; i++) p = glide(finish, dt)
+  const turn = p
+  for (let i = 0; i < 60; i++) {
+    const next = glide(start, dt)
+    assert.ok(next >= start && next <= finish && Math.abs(next - p) <= 8 * dt + 1e-9)
+    p = next
+  }
+  assert.ok(p < turn)
+  assert.equal(glide(finish, dt, true), finish)
+  assert.equal(glide(finish, dt), finish)
+  assert.equal(glide(start, dt, true), start)
+})
 
-test('the trail emblems distinguish the correct arch at each fork', () => {
-  const emblems = ['Moon', 'Star', 'Drop', 'Pine', 'Bloom', 'Feather']
-  assert.deepEqual(forks.map((f) => f.sign), emblems)
-  for (const f of forks) {
-    assert.ok(emblems.includes(f.other))
-    assert.notEqual(f.sign, f.other)
+test('shortening a moving glide brakes at the new target in either direction', () => {
+  const dt = 1 / 60
+  for (const direction of [-1, 1]) {
+    const glide = createGlide((start + finish) / 2)
+    let p
+    for (let i = 0; i < 60; i++) p = glide(direction > 0 ? finish : start, dt)
+    const target = p + direction * 0.05
+    for (let i = 0; i < 120; i++) {
+      p = glide(target, dt)
+      assert.ok(direction * (target - p) >= -1e-9, `Crossed ${target} m at ${p} m`)
+    }
+    assert.ok(Math.abs(p - target) < 1e-5)
   }
 })
 
-test('a centered player waits at the fork and can return to the next checkpoint', () => {
-  const s = newGame()
-  until(
-    s,
-    () => s.waiting,
-    () => ({ x: 0, z: 1 }),
-  )
-  assert.equal(s.waiting.kind, 'fork')
-  assert.equal(s.p, forks[0].d + split)
-  assert.equal(s.speed, 0)
-  assert.equal(s.points, 0)
-  until(
-    s,
-    () => s.index === 1,
-    () => ({ x: steer(s, s.branch ? 0 : forks[0].side), z: 1 }),
-  )
-  until(
-    s,
-    () => s.p === routeStart(1),
-    () => ({ x: 0, z: -1 }),
-  )
-  assert.equal(s.index, 1)
-  assert.equal(s.points, scores.fork)
-})
-
-test('reversing through a chosen branch and the pickups cannot farm points', () => {
-  const s = newGame()
-  const inside = () => s.p > forks[0].d - 3
-  until(s, inside, () => arrows(s))
-  const first = s.points
-  assert.equal(first, scores.treasure)
-  until(
-    s,
-    () => s.p === start,
-    () => ({ x: 0, z: -1 }),
-  )
-  assert.equal(s.branch, 0)
-  assert.equal(s.points, first)
-  until(s, inside, () => arrows(s))
-  assert.equal(s.points, first)
-})
-
-test('pause freezes flight and timers, releasing the arrows brings motion to rest', () => {
-  const s = newGame()
-  const moving = { x: 1, z: 1 }
-  const idle = { x: 0, z: 0 }
-  tick(s, idle, 1 / 60)
-  assert.equal(s.phase, 'intro')
-  for (let i = 0; i < 20; i++) tick(s, moving, 1 / 60)
-  assert.equal(s.phase, 'playing')
-  s.phase = 'paused'
-  const paused = structuredClone(s)
-  for (let i = 0; i < 60; i++) tick(s, moving, 1 / 60)
-  assert.deepEqual(s, paused)
-  s.phase = 'playing'
-  for (let i = 0; i < 180; i++) tick(s, idle, 1 / 60)
-  const { p, x } = s
-  assert.ok(p > paused.p && p - paused.p < 0.2)
-  for (let i = 0; i < 180; i++) tick(s, idle, 1 / 60)
-  assert.ok(Math.abs(s.p - p) < 1e-8 && Math.abs(s.x - x) < 1e-8)
-  assert.equal(s.points, 0)
-})
+for (const aspect of [390 / 844, 1, 16 / 9]) {
+  test(`the camera follows the creek continuously with the firefly visible at aspect ${aspect}`, () => {
+    const camera = new PerspectiveCamera(55, aspect, 0.04, 44)
+    const point = new Vector3()
+    const steps = Math.ceil((finish - start) * 8)
+    for (const x of [-1.62, 0, 1.62]) {
+      for (const pointer of [-1, 0, 1]) {
+        let previous
+        for (let i = 0; i <= steps; i++) {
+          const p = start + (finish - start) * (i / steps)
+          const frame = flightFrame({ p, x }, aspect, pointer, pointer, i / 60)
+          const { d, cx, cy, pitch, yaw, fov, fx, fy, fz } = frame
+          const where = `p=${p}, x=${x}, pointer=${pointer}`
+          assert.ok(shore(p, -1) < creek(p) && creek(p) < shore(p, 1), where)
+          assert.ok(shore(d, -1) < cx && cx < shore(d, 1), where)
+          assert.ok(shore(-fz, -1) < fx && fx < shore(-fz, 1) && fy > 0, where)
+          assert.ok(cy > 0 && d < -fz, where)
+          assert.ok(cx > shore(d, -1) + 0.54 && cx < shore(d, 1) - 0.54, where)
+          if (previous) {
+            assert.ok(d > previous.d && d - previous.d < 0.3, where)
+            assert.ok(Math.abs(cx - previous.cx) < 0.3 && Math.abs(yaw - previous.yaw) < 0.1, where)
+          }
+          previous = frame
+          camera.position.set(cx, cy, -d)
+          camera.rotation.set(pitch, -yaw, 0, 'YXZ')
+          camera.fov = fov
+          camera.updateProjectionMatrix()
+          camera.updateMatrixWorld()
+          point.set(fx, fy, fz).project(camera)
+          assert.ok(Math.abs(point.x) < 1 && Math.abs(point.y) < 1 && Math.abs(point.z) < 1, where)
+        }
+      }
+    }
+  })
+}
 
 test('one glowing firefly animates without drifting from its flight path', () => {
   const { object, update } = createFirefly()
@@ -191,34 +108,4 @@ test('one glowing firefly animates without drifting from its flight path', () =>
     if (node.material?.blending === AdditiveBlending) glows++
   })
   assert.equal(glows, 1)
-})
-
-test('both trail symbols fit before committing, even at the banks in portrait', () => {
-  const point = new Vector3()
-  for (const aspect of [390 / 844, 0.75, 1, 1.4, 16 / 9]) {
-    const camera = new PerspectiveCamera(55, aspect, 0.04, 44)
-    for (const [index, f] of forks.entries())
-      for (const x of [-1.62, 0, 1.62])
-        for (const mx of [-1, 1]) {
-          for (const p of [f.d - 12, f.d - 11, f.d + split]) {
-            const { cx, cy, d, pitch, yaw, fov } = flightFrame(
-              { p, x, branch: 0, index, landing: 0 },
-              aspect,
-              mx,
-              1,
-              1,
-            )
-            camera.position.set(cx, cy, -d)
-            camera.rotation.set(pitch, -yaw, 0, 'YXZ')
-            camera.fov = fov
-            camera.updateProjectionMatrix()
-            camera.updateMatrixWorld()
-            const gate = f.d + gateOffset
-            for (const side of [-1, 1]) {
-              point.set(creek(gate) + (channelHalf + 0.71) * side, 2.05, -gate).project(camera)
-              assert.ok(Math.abs(point.x) < 1 && Math.abs(point.y) < 1, f.name + ' at ' + aspect)
-            }
-          }
-        }
-  }
 })

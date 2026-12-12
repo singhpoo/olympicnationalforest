@@ -1,211 +1,184 @@
-import { flightFrame, forks, gateOffset } from './journey.js'
-import { newGame, tick, saveBest, collectTreasure, secrets, treasureInView, unlocked } from './game.js'
-import { createHUD } from './hud.js'
+import { start, finish, flightFrame, createGlide } from './journey.js'
 import { createAudio } from './audio.js'
-import { icon } from './symbols.js'
 
-const $ = (id) => document.getElementById(id)
-const canvas = document.querySelector('canvas')
+const root = document.querySelector('#forest')
+const canvas = root.querySelector('canvas')
+const sound = document.querySelector('#sound')
+const hint = document.querySelector('#wander')
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const audio = createAudio()
-const hud = createHUD()
 const keys = new Set()
-// Preserve taps shorter than one rendered frame, including on slower devices.
 const taps = new Map()
-const tap = (key) => taps.set(key, 0.07)
-const fingers = new Map()
+const held = (key) => Number(keys.has(key) || taps.has(key))
 const pointer = { x: 0, y: 0 }
-const directions = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']
-let game = newGame(),
-  scene,
-  sound = false,
-  wheel = 0,
-  tapItem = -1
-let mx = 0,
-  my = 0,
+const limit = (value, lo, hi) => Math.max(lo, Math.min(hi, value))
+
+// Native scrolling also supports touch momentum, trackpads and Page Up/Down.
+// A fixed distance per metre keeps your place through viewport changes.
+const pixelsPerMetre = 208
+const travel = (finish - start) * pixelsPerMetre
+document.querySelector('main').style.setProperty('--travel', travel + 'px')
+const position = () => start + limit(scrollY, 0, travel) / pixelsPerMetre
+const glide = createGlide(position())
+const flight = { p: position(), x: 0 }
+let scene, raf, touch
+let last = 0,
+  time = 0,
   bank = 0,
-  last = 0,
-  dirty = true
+  mx = 0,
+  my = 0
+let steering = 0
+let keyboardPosition = null
+let soundOn = false
 
-function clearInput() {
-  keys.clear()
-  taps.clear()
-  fingers.clear()
-  document.querySelectorAll('[data-key]').forEach((b) => b.classList.remove('active'))
-  wheel = 0
-  tapItem = -1
-}
-function play() {
-  if (!scene) return
-  game.phase = 'playing'
-  audio.play('start')
-  dirty = true
-  hud(game)
-}
-function pause() {
-  if (!scene) return
-  if (game.phase === 'paused') {
-    game.phase = game.beforePause
-    if (sound) audio.enable()
-  } else if (game.phase === 'playing' || game.phase === 'intro') {
-    game.beforePause = game.phase
-    game.phase = 'paused'
-    if (sound) audio.disable()
-  }
-  clearInput()
-  dirty = true
-  hud(game)
-}
-function reset() {
-  clearInput()
-  game = newGame()
-  audio.setChapter(0)
-  if (sound) audio.enable()
-  bank = 0
-  hud(game)
-  play()
-}
-$('begin').onclick = play
-$('guide').onclick = pause
-$('resume').onclick = () => {
-  pause()
-  if (game.phase === 'intro') play()
-}
-$('restart').onclick = reset
-$('replay').onclick = reset
-$('sound').onclick = async () => {
-  const button = $('sound')
-  if (sound) {
-    audio.disable()
-    sound = false
-  } else {
-    sound = await audio.enable()
-    if (sound) audio.play('start')
-  }
-  button.setAttribute('aria-pressed', String(sound))
-  button.setAttribute('aria-label', sound ? 'Mute sound' : 'Enable sound')
-  button.title = button.getAttribute('aria-label')
+function wake() {
+  if (scene && !raf && !document.hidden) raf = requestAnimationFrame(draw)
 }
 
+function draw(now) {
+  raf = 0
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000))
+  last = now
+  const quiet = reduced.matches
+  const lateral = held('ArrowRight') - held('ArrowLeft')
+  const forward = held('ArrowUp') - held('ArrowDown')
+  for (const [key, remaining] of taps) {
+    if (remaining <= dt) taps.delete(key)
+    else taps.set(key, remaining - dt)
+  }
+  if (forward) {
+    keyboardPosition = limit(
+      (keyboardPosition ?? scrollY) + forward * 2.15 * dt * pixelsPerMetre,
+      0,
+      travel,
+    )
+    scrollTo(0, keyboardPosition)
+  } else keyboardPosition = null
+  steering = limit(steering + lateral * dt * 2.36, -1.62, 1.62)
+  const oldX = flight.x
+  flight.x += (steering - flight.x) * (quiet ? 1 : 1 - Math.exp(-dt * 13))
+  const target = position()
+  flight.p = glide(target, dt, quiet)
+  if (!quiet) {
+    time += dt
+    const damp = 1 - Math.exp(-dt * 5)
+    mx += (pointer.x - mx) * damp
+    my += (pointer.y - my) * damp
+    bank += (Math.tanh(((flight.x - oldX) / Math.max(0.001, dt)) * 0.5) - bank) * damp * 1.72
+  }
+  const frame = flightFrame(flight, innerWidth / innerHeight, quiet ? 0 : mx, quiet ? 0 : my, time)
+  scene.render(frame, time, quiet ? 0 : bank)
+  const away = target > start + 0.08 || Math.abs(steering) > 0.08
+  if (hint.inert !== away) {
+    hint.inert = away
+    hint.setAttribute('aria-hidden', String(away))
+  }
+  if (!quiet || keys.size || taps.size) wake()
+}
+
+addEventListener('scroll', wake, { passive: true })
+hint.onclick = () => scrollBy({ top: innerHeight * 0.62, behavior: 'instant' })
 addEventListener('keydown', (e) => {
-  if (e.metaKey || e.altKey || e.ctrlKey) return
-  if (e.key === 'Escape' && !e.repeat) {
-    pause()
+  if (e.metaKey || e.altKey || e.ctrlKey || !scene) return
+  if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault()
+    release()
+    scrollTo(0, e.key === 'Home' ? 0 : travel)
+    flight.p = glide(position(), 0, true)
+    wake()
     return
   }
-  if (e.key === 'Enter' && !e.repeat && !e.target.closest('button')) {
-    if (game.phase === 'intro') play()
-    else if (game.phase === 'won') reset()
-    else if (game.phase === 'paused') pause()
-  }
-  if (!directions.includes(e.key)) return
+  if (!e.key.startsWith('Arrow')) return
   e.preventDefault()
-  if (!scene || !['playing', 'intro'].includes(game.phase)) return
-  if (!e.repeat) tap(e.key)
+  // Preserve even taps that start and finish between two frames.
+  if (!e.repeat) {
+    for (const key of taps.keys()) {
+      if (key !== e.key && !keys.has(key)) taps.delete(key)
+    }
+    taps.set(e.key, 0.06)
+  }
   keys.add(e.key)
-  wheel = 0
+  wake()
 })
 addEventListener('keyup', (e) => keys.delete(e.key))
-addEventListener('blur', clearInput)
-document.addEventListener('visibilitychange', () => {
-  clearInput()
-  if (document.hidden && game.phase === 'playing') pause()
+function release() {
+  keys.clear()
+  taps.clear()
+  keyboardPosition = null
+  touch = null
+}
+addEventListener('blur', release)
+addEventListener('pointerdown', (event) => {
+  if (event.pointerType === 'touch' && event.isPrimary && !event.target.closest('button'))
+    touch = { left: event.clientX, top: event.clientY, origin: steering }
 })
-for (const button of document.querySelectorAll('[data-key]')) {
-  button.addEventListener('pointerdown', (e) => {
-    e.preventDefault()
-    button.setPointerCapture(e.pointerId)
-    fingers.set(e.pointerId, button.dataset.key)
-    tap(button.dataset.key)
-    button.classList.add('active')
-    wheel = 0
-  })
-  button.addEventListener('lostpointercapture', (e) => {
-    fingers.delete(e.pointerId)
-    button.classList.remove('active')
-  })
-  button.oncontextmenu = (e) => e.preventDefault()
-}
-function held(key) {
-  if (keys.has(key) || taps.has(key)) return 1
-  for (const value of fingers.values()) if (value === key) return 1
-  return 0
-}
-addEventListener('pointermove', (e) => {
-  if (e.pointerType === 'touch') return
-  pointer.x = (e.clientX / innerWidth) * 2 - 1
-  pointer.y = 1 - (e.clientY / innerHeight) * 2
+addEventListener('pointermove', (event) => {
+  if (event.pointerType === 'touch') {
+    if (!touch || !event.isPrimary) return
+    const dx = event.clientX - touch.left
+    if (Math.abs(dx) > Math.max(5, Math.abs(event.clientY - touch.top))) {
+      steering = limit(touch.origin + (dx * 4) / innerWidth, -1.62, 1.62)
+      wake()
+    }
+  } else {
+    pointer.x = (event.clientX / innerWidth) * 2 - 1
+    pointer.y = 1 - (event.clientY / innerHeight) * 2
+  }
+})
+addEventListener('pointerup', () => {
+  touch = null
+})
+addEventListener('pointercancel', () => {
+  touch = null
 })
 document.addEventListener('pointerleave', () => {
   pointer.x = pointer.y = 0
 })
-// Trackpads can still advance or retreat. Wheel input goes through the same
-// collision checks and acceleration as the keys, including at each fork.
-addEventListener(
-  'wheel',
-  (e) => {
-    if (e.ctrlKey || !scene || !['intro', 'playing'].includes(game.phase)) return
-    const amount = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1)
-    wheel = Math.max(-1, Math.min(1, wheel + amount * 0.006))
-  },
-  { passive: true },
-)
-addEventListener('click', (e) => {
-  if (!scene || e.target.closest('button') || game.phase !== 'playing') return
-  const x = (e.clientX / innerWidth) * 2 - 1,
-    y = 1 - (e.clientY / innerHeight) * 2
-  const hit = scene.pick(x, y)
-  if (hit >= 0) tapItem = hit
-  else {
-    if (!reduced.matches) scene.ripple?.(x, y)
-    audio.play('ripple')
+addEventListener('click', (event) => {
+  if (!scene || reduced.matches || event.target.closest('button')) return
+  scene.ripple?.((event.clientX * 2) / innerWidth - 1, 1 - (event.clientY * 2) / innerHeight)
+  audio.ripple()
+})
+sound.onclick = async () => {
+  if (soundOn) {
+    audio.disable()
+    soundOn = false
+  } else soundOn = await audio.enable()
+  sound.setAttribute('aria-pressed', String(soundOn))
+  sound.title = soundOn ? 'Mute sound' : 'Enable sound'
+  sound.setAttribute('aria-label', sound.title)
+}
+document.addEventListener('visibilitychange', () => {
+  release()
+  if (document.hidden) {
+    cancelAnimationFrame(raf)
+    raf = 0
+    if (soundOn) audio.disable()
+  } else {
+    if (soundOn) audio.enable()
+    wake()
   }
 })
-function draw(now) {
-  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000))
-  last = now
-  requestAnimationFrame(draw)
-  const quiet = reduced.matches
-  const input = {
-    x: held('ArrowRight') - held('ArrowLeft'),
-    z: held('ArrowUp') - held('ArrowDown') || wheel,
+
+// Keep the illustration and the firefly responsive without WebGL.
+function illustrated() {
+  const light = document.querySelector('#lantern')
+  const vista = document.querySelector('#vista')
+  root.className = 'still'
+  return {
+    render({ fy }, t) {
+      const progress = (flight.p - start) / (finish - start)
+      light.style.left = 50 + 18 * flight.x + 2 * Math.sin(t * 1.4) + '%'
+      light.style.top = 65 - 9 * (fy - 1) + '%'
+      vista.style.objectPosition = 52 + 12 * Math.sin(0.21 * flight.p) + '% center'
+      vista.style.transform = 'scale(' + (1 + progress * 0.32) + ')'
+    },
   }
-  for (const [key, left] of taps) {
-    if (left <= dt) taps.delete(key)
-    else taps.set(key, left - dt)
-  }
-  wheel *= Math.exp(-dt * 2.35)
-  if (Math.abs(wheel) < 0.04) wheel = 0
-  const idle =
-    game.phase === 'paused' ||
-    (quiet &&
-      !input.x &&
-      !input.z &&
-      Math.abs(game.vx) + Math.abs(game.speed) < 0.001 &&
-      !game.returning &&
-      game.phase !== 'landing')
-  if (!dirty && idle && tapItem < 0) return
-  dirty = false
-  const landing = game.phase === 'landing'
-  tick(game, input, dt, quiet)
-  if (landing && game.phase === 'won') game.best = saveBest(game.points)
-  if (tapItem >= 0) {
-    collectTreasure(game, tapItem)
-    tapItem = -1
-  }
-  const damp = 1 - Math.exp(-dt * 5)
-  mx += (pointer.x - mx) * damp
-  my += (pointer.y - my) * damp
-  bank += (Math.tanh(game.vx * 0.5) - bank) * damp * 1.72
-  const frame = flightFrame(game, innerWidth / innerHeight, quiet ? 0 : mx, quiet ? 0 : my, game.time)
-  for (const event of game.events) audio.play(event.type)
-  if (game.events.length) audio.setChapter(game.index)
-  scene.render(frame, game.time, quiet ? 0 : bank, game)
-  hud(game)
 }
+
 function resize() {
-  scene?.resize?.(innerWidth, innerHeight)
-  dirty = true
+  scene.resize?.(innerWidth, innerHeight)
+  wake()
 }
 async function init() {
   const context = canvas.getContext('webgl2', { alpha: false, antialias: false })
@@ -213,79 +186,22 @@ async function init() {
     try {
       const { createForest } = await import('./forest.js')
       scene = await createForest(canvas, context)
+      root.className = 'live'
     } catch (error) {
-      console.error('Using the illustrated trail.', error)
+      console.error('Using the illustrated forest.', error)
     }
   }
-  if (!scene) scene = illustrated()
-  $('forest').className = scene.resize ? 'live' : 'still'
-  canvas.addEventListener('webglcontextlost', (event) => {
-    event.preventDefault()
+  scene ??= illustrated()
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault()
     scene = illustrated()
-    $('forest').className = 'still'
-    dirty = true
+    wake()
   })
   canvas.addEventListener('webglcontextrestored', () => location.reload())
-  $('begin').disabled = false
-  $('begin').textContent = 'Begin flight'
-  hud(game)
-  resize()
+  hint.hidden = false
+  flight.p = glide(position(), 0, true)
   addEventListener('resize', resize)
-  requestAnimationFrame(draw)
-}
-
-// Keep every choice playable on browsers without a WebGL 2 context.
-function illustrated() {
-  const world = $('still-world')
-  const nodes = {}
-  function place(key, html, x, y, scale = 1) {
-    let el = nodes[key]
-    if (!el) {
-      el = document.createElement('div')
-      nodes[key] = el
-      world.append(el)
-    }
-    if (el.innerHTML !== html) el.innerHTML = html
-    el.className = 'token ' + key
-    el.hidden = false
-    el.style.left = x + '%'
-    el.style.top = y + '%'
-    el.style.transform = 'translate(-50%,-50%) scale(' + scale + ')'
-  }
-  let hit = -1
-  return {
-    pick(x, y) {
-      if (hit < 0) return -1
-      const b = nodes.gem.getBoundingClientRect()
-      return Math.hypot(
-        ((1 + x) * innerWidth) / 2 - b.left - b.width / 2,
-        ((1 - y) * innerHeight) / 2 - b.top - b.height / 2,
-      ) < 40
-        ? hit
-        : -1
-    },
-    render(frame, t, bank, s) {
-      for (const el of Object.values(nodes)) el.hidden = true
-      const f = forks[s.index]
-      const x = 50 + s.x * 19
-      $('vista').style.objectPosition = 52 + 12 * Math.sin(0.21 * s.p) + '% center'
-      hit = -1
-      if (unlocked(s))
-        place('maple', '<img src="/forest/elder.webp" alt="">', 50, 41, 0.6 + frame.landing * 0.37)
-      if (f && s.phase !== 'intro') {
-        const gap = f.d + gateOffset - s.p
-        if (gap < 13 && gap > -2)
-          for (const side of [-1, 1])
-            place('sign' + side, icon(side === f.side ? f.sign : f.other), 50 + side * 31, 35)
-        const secret = secrets[s.index],
-          away = secret.d - s.p
-        if (treasureInView(s, s.index)) {
-          hit = s.index
-          place('gem', icon('Gem'), 50 + secret.side * 31, 62 - away * 3)
-        }
-      }
-      place('lantern', '', x + (50 - x) * frame.landing, 62 - frame.landing * 16 + Math.sin(t * 2))
-    },
-  }
+  reduced.addEventListener('change', wake)
+  resize()
 }
 init()
