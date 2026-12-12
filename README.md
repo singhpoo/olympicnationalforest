@@ -17,7 +17,7 @@ Run `npm test` for camera, movement and firefly tests. Run `npm run build` to cr
 
 ## Building on the scene
 
-- [main.js](src/main.js) handles steering and navigation. [scroll.js](src/scroll.js) scales wheel and touch movement by 1.38 and eases into a hover over about half a second. Repeated swipes can leave at most 83 cm of travel. Where the browser provides no momentum flag, it estimates release from the timing and size of consecutive events. Reduced motion disables easing, idle animation and pointer sway. A simpler illustrated view supports browsers without WebGL 2.
+- [main.js](src/main.js) handles steering and navigation. [scroll.js](src/scroll.js) scales wheel and touch movement by 1.518 and eases into a hover over about half a second. Repeated swipes can leave up to about 91 cm of travel. Where the browser provides no momentum flag, it estimates release from the timing and size of consecutive events. Reduced motion disables easing, idle animation and pointer sway. A simpler illustrated view supports browsers without WebGL 2.
 - [journey.js](src/journey.js) maps the current scroll position directly to the 233 m route and controls the camera. [forest.js](src/forest.js) renders the scene with Three.js and uses a second camera for the reflections.
 - [grove.js](src/grove.js) plants the forest along both banks. The textured trees are designed to be seen facing upstream. [riverbed.js](src/riverbed.js) and [stream.js](src/stream.js) shape the banks, shallows, submerged moss and current.
 - [firefly.js](src/firefly.js) builds the insect and animates its wings and light. [audio.js](src/audio.js) synthesizes the ambient sounds with Web Audio.
