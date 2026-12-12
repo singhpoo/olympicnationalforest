@@ -135,7 +135,7 @@ export function createFirefly() {
   left.renderOrder = right.renderOrder = 1
   body.add(shell(), light, glow, left, right)
 
-  function update(t, bank = 0) {
+  function update(t, bank = 0, boost = 0) {
     const phase = 61 * t + 0.85 * Math.sin(t * 3.1)
     const stroke = 0.87 * Math.sin(phase)
     const sweep = 0.14 + 0.24 * Math.cos(phase)
@@ -148,6 +148,7 @@ export function createFirefly() {
       'ZXY',
     )
     pulse.value = 1 + 0.16 * Math.sin(t * 3.6 + 0.72 * Math.sin(t * 1.7)) + 0.04 * Math.sin(t * 7.2)
+    pulse.value += boost
     light.material.color.g = 0.93 + (pulse.value - 1) * 0.3
     light.material.color.b = 0.64 + (pulse.value - 1) * 0.85
     return pulse.value

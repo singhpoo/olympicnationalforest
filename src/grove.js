@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { creek, elderX, shore } from './journey.js'
+import { creek, elderX, shore, forks, home, extent, nearFork, gateOffset, channelHalf } from './journey.js'
 import { hazeGLSL } from './riverbed.js'
 
 export function seeded(seed) {
@@ -30,7 +30,7 @@ const sunbeamsGLSL = `
 // into the painted valley so the horizon stays put when the camera dips.
 function valley(scene, texture, globals) {
   const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(85, 48, 32),
+    new THREE.SphereGeometry(41, 48, 32),
     new THREE.ShaderMaterial({
       uniforms: { ...globals, forest: { value: texture } },
       side: THREE.BackSide,
@@ -50,7 +50,7 @@ function valley(scene, texture, globals) {
         vec2 uv = vec2(.54 + atan(dir.x,-dir.z)*.425 + .009*cameraPosition.x,
                        .35 + asin(dir.y)*.96+cameraPosition.y*.012);
         vec3 c = texture2D(forest,uv).rgb;
-        float reveal = smoothstep(18.,32.,-cameraPosition.z);
+        float reveal = smoothstep(18.,32.,-cameraPosition.z) * .34 + .66 * smoothstep(214.,234.,-cameraPosition.z);
         float trees = mix(.055,.62,reveal)*smoothstep(.02,.34,dir.y);
         c = mix(fogColor(dir),c,trees)+sunbeams(dir,85.);
         gl_FragColor = vec4(c,1.);
@@ -76,8 +76,8 @@ const leafFragment = `
   ${hazeGLSL}
   ${sunbeamsGLSL}
   uniform sampler2D art;
-  uniform float pulse;
-  uniform vec3 fly;
+  uniform float pulse, homeReveal;
+  uniform vec3 fly, archLight;
   varying vec3 shade, world;
   varying vec2 tc;
   void main(){
@@ -116,6 +116,20 @@ const leafFragment = `
       c = texel.rgb*vec3(.61,.70,.6);
       c += vec3(.4,.218,.046)*smoothstep(.64,1.,texel.r);
     #endif
+    #ifdef ARCH
+      // An answering light travels up the moss on the chosen arch.
+      vec2 gate=world.xz-archLight.xy;
+      float rim=(1.-smoothstep(1.6,3.2,abs(gate.x))) * (1.-smoothstep(1.,2.,abs(gate.y)));
+      float climb=smoothstep(0.,1.8,7.5*archLight.z-world.y);
+      c+=warm*rim*climb*(.13+.58*light);
+    #endif
+    #ifdef MYCENA
+      c = texel.rgb*vec3(.48,.9,1.06)+vec3(.015,.105,.12)*texel.b;
+    #endif
+    #ifdef BRIAR
+      if(depth>12.) discard;
+      c = texel.rgb * vec3(1.2,.62,.8) + vec3(.15,.012,.02)*texel.r;
+    #endif
     float contact = smoothstep(.0,.17,world.y);
     c *= .55 + .45*contact;
     vec3 local = fly-world;
@@ -127,6 +141,12 @@ const leafFragment = `
     fog += low*.18*smoothstep(5.,15.,depth);
     #ifdef ELDER
       fog *= 1.-.52*smoothstep(.12,2.4,world.y)*(1.-smoothstep(11.,24.,depth));
+    #endif
+    #ifdef ELDER
+      fog = mix(1.,fog,homeReveal);
+    #endif
+    #ifdef BRIAR
+      fog = mix(fog,1.,smoothstep(7.,12.,depth));
     #endif
     c = mix(c,mist,min(1.,fog));
     c += sunbeams(ray,depth);
@@ -142,7 +162,7 @@ export function grove(scene, textures, globals) {
   // matte textures. Build them in world space and batch by species and reach.
   function grow(kind, x, base, d, w, h, brightness, flip = false, angle = 0, lean = 0) {
     const large = ['maple', 'spruce', 'elder'].includes(kind)
-    const segments = large ? 22 : 9
+    const segments = large ? 17 : 8
     const geo = new THREE.PlaneGeometry(1, 1, segments, large ? 18 : 5)
     const { uv, position } = geo.attributes
     const tint = []
@@ -197,7 +217,7 @@ export function grove(scene, textures, globals) {
   for (const side of [-1, 1]) {
     // Irregular overlapping banks. The clumps at the waterline are separate
     // from the higher terraces, leaving room for the roots of the old giants.
-    for (let d = -1; d < 57; d += range(1.15, 1.9)) {
+    for (let d = -1; d < extent; d += range(1.15, 1.9)) {
       const bank = shore(d, side)
       grow(
         'bank',
@@ -235,7 +255,7 @@ export function grove(scene, textures, globals) {
         range(-0.2, 0.18),
       )
     }
-    for (let d = 1.6; d < 51; d += range(1.32, 3.34)) {
+    for (let d = 1.6; d < extent; d += range(1.32, 3.34)) {
       const w = range(0.59, 2.27)
       grow(
         'islet',
@@ -249,7 +269,7 @@ export function grove(scene, textures, globals) {
         -side * range(-0.29, 0.22),
       )
     }
-    for (let d = 1; d < 55; d += range(1.83, 3.86)) {
+    for (let d = 1; d < extent; d += range(1.83, 3.86)) {
       const x = shore(d, side) + side * range(4.9, 10.8)
       const w = range(2.6, 6.4)
       grow('spruce', x, 0, d, w, range(10, 17), range(0.34, 0.66), rand() < 0.5, 0, range(-2, 2))
@@ -268,61 +288,92 @@ export function grove(scene, textures, globals) {
     }
   }
 
-  // Alternating silhouettes keep clear space along the flight path.
-  const trunks = [
-    // distance, side, setback from water, width, height, brightness, lean
-    [3.3, 1, 1.55, 4.64, 10, 0.59, 0.52],
-    [7.7, 1, 1.29, 4.8, 11, 0.92, -0.78],
-    [9.1, -1, 3.9, 3.75, 10, 0.66, -0.26],
-    [12.8, -1, 2.55, 4.4, 10, 0.73, -1.6],
-    [15.7, 1, 1.12, 5.2, 11, 0.58, 0.44],
-    [18.8, -1, 1.9, 4.3, 10, 0.88, -0.51],
-    [21.3, 1, 1.76, 4.3, 10, 0.99, -1.21],
-    [24.4, 1, 0.96, 4.9, 9, 0.63, 1.3],
-    [26.8, -1, 0.84, 4.4, 10, 0.72, 0.74],
-    [31, 1, 1.49, 3.95, 11, 0.86, 0.35],
-    [34.1, -1, 1.72, 5.37, 12, 0.68, -0.17],
-    [38.2, 1, 1.56, 4.3, 10, 0.78, 0.82],
-    [41.2, -1, 1.72, 4.1, 11, 0.59, -0.6],
-    [45.5, 1, 2.35, 4.4, 11, 0.72, 0.84],
-  ]
-  for (const [d, s, k, w, h, b, lean] of trunks) {
-    grow('spruce', shore(d, s) + s * k, -0.19, d, w, h, b, s < 0, -s * 0.15, lean)
-  }
-  for (const [d, s, k, w, h, b, lean] of [
-    [5.4, -1, 1.42, 7.25, 6.85, 0.94, -0.84],
-    [11.7, 1, 2.02, 8.1, 8.56, 0.74, 1.36],
-    [17, -1, 2.28, 7.52, 6.9, 0.58, 0.12],
-    [22.9, -1, 1.67, 7.8, 9.09, 0.85, -1.03],
-    [28.6, 1, 1.82, 7.2, 6.95, 0.75, 0.92],
-    [32.4, -1, 1.74, 7.4, 8.06, 0.54, 0.3],
-    [36.4, 1, 1.61, 6.9, 7.62, 0.66, 1.07],
-    [39, -1, 2.31, 7.15, 7.6, 0.64, -1.4],
-  ]) {
-    const x = shore(d, s) + s * k
-    grow('spruce', x + lean, 0.02, d + 0.74, w * 0.56, h * 1.86, b * 0.72, s < 0, 0, lean * 0.3)
-    grow('maple', x, -0.05, d, w, h, b, s > 0, -s * 0.3, lean)
+  // Leave a broad sightline into each fork. The groves between them range
+  // from low tunnels of moss to open water and tall stands of spruce.
+  for (const side of [-1, 1]) {
+    for (let d = side === 1 ? 3.3 : 5.4; d < extent; d += range(4.8, 7.8)) {
+      const f = nearFork(d)
+      const open = f && Math.abs(f.d - d) < 12
+      // Keep the inside of tight bends low, so an approaching player can
+      // see the far arch between roots even in a tall, narrow view.
+      const inset = f && d < f.d ? Math.max(0, side * (creek(f.d) - creek(d)) - 0.6) : 0
+      const x = shore(d, side) + side * ((open ? 2.62 : range(1.5, 2.6)) + inset)
+      const lean = range(-1.52, 1.52)
+      const bright = range(0.54, 0.96)
+      const w = range(3.68, 5.44)
+      grow('spruce', x, -0.19, d, w, range(9, 14), bright, side < 0, -side * 0.15, lean)
+      if (!open && (d < 6 || rand() < 0.59)) {
+        grow(
+          'maple',
+          x,
+          -0.05,
+          d - 0.27,
+          range(6.35, 7.58),
+          range(6.6, 8.32),
+          bright,
+          side > 0,
+          -side * 0.28,
+          lean * 0.5,
+        )
+      }
+      if (!open || rand() < 0.26) {
+        const span = range(6.35, 8.9)
+        const base = range(2.68, 4.15) + (open ? 2 : 0)
+        grow(
+          'bough',
+          x - side * 2.3,
+          base,
+          d - 0.48,
+          span,
+          span * 0.34,
+          bright,
+          side < 0,
+          -side * 0.2,
+          range(-0.77, 0.74),
+        )
+      }
+    }
+    for (let d = 6; d < home; d += range(3.7, 9.5)) {
+      const cluster = range(0.48, 1.02)
+      if ((d > 38 && d < 73) || (d > 108 && d < 151) || (d > 186 && d < 228) || rand() < 0.21) {
+        grow(
+          'mycena',
+          shore(d, side) - side * 0.15,
+          -0.03,
+          d,
+          cluster,
+          cluster * 0.65,
+          1,
+          side === 1,
+          -side * 0.23,
+        )
+      }
+    }
   }
 
-  for (const [d, s, x, h, w, t, light] of [
-    [4.4, 1, 2.48, 2.48, 7.36, 0.83, 0.65],
-    [7.35, -1, 1.5, 3.28, 7.7, -0.4, 0.8],
-    [11.18, 1, 2.52, 2.8, 7.29, 0.2, 0.55],
-    [15.35, -1, 1.46, 1.68, 7.82, 0.86, 0.76],
-    [18.3, 1, 1.95, 2.73, 8.95, -0.91, 0.58],
-    [24.4, -1, 2.4, 4.36, 9.04, -1.1, 0.65],
-    [28.2, 1, 1.83, 2.71, 8.3, 1.4, 0.63],
-    [31.2, -1, 1.21, 2.37, 8.18, 0.25, 0.6],
-    [35.65, 1, 1.78, 3.25, 7.94, 0.37, 0.64],
-    [38.1, -1, 2.59, 4.32, 7.2, -0.95, 0.83],
-  ])
-    grow('bough', creek(d) + s * x, h, d, w, w * 0.33, light, s < 0, -s * 0.2, t)
-
-  // A low islet beyond the last pool carries the illuminated maple.
-  grow('elder', elderX, -0.17, 42, 7.6, 7.46, 1)
-  grow('bank', elderX, -0.17, 41.2, 7.7, 1.17, 0.9, true)
-  grow('islet', elderX - 0.8, -0.14, 40.16, 3.73, 0.76, 0.79)
-  grow('islet', elderX + 1, -0.06, 39.62, 1.97, 0.47, 0.71, true)
+  for (const [i, f] of forks.entries()) {
+    const c = creek(f.d)
+    grow('spruce', c, 0.32, f.d + 1.75, 4.78, range(11, 16), 0.7, i % 2 === 0, 0, range(-0.74, 0.74))
+    grow('islet', c, -0.08, f.d - 5.8, 2.25, 0.82, 0.8)
+    grow('bank', c, 0.14, f.d - 4.65, 3.35, 1.33, 0.96, i % 2 === 1)
+    grow('bank', c, 0.37, f.d - 2.25, 4.26, 1.35, 0.83, i % 2 === 0)
+    for (const side of [-1, 1]) {
+      for (let z = -3.65; z < 6; z += 1.8) {
+        const x = creek(f.d + z) + side * 1.1
+        grow('bank', x, -0.08, f.d + z, 3.26, 1.33, 0.81, rand() < 0.5, side * 1.32)
+        grow('sword', x, 0.18, f.d + z + 0.83, 1.04, 0.94, 0.93, side < 0)
+      }
+      const x = c + side * channelHalf
+      // Both passages are real openings. The wrong route narrows into briars.
+      grow('arch', x, -0.12, f.d + gateOffset, 6.8, 5.78, 0.77, side === 1)
+      if (side !== f.side) grow('briar', x, -0.18, f.d + 2.15, 5.06, 2.78, 0.84, side < 0)
+      grow('mycena', x - side * 1.4, 0.04, f.d - 4.59, 0.75, 0.49, 1, side < 0)
+    }
+  }
+  grow('elder', elderX, -0.17, home, 7.6, 7.46, 1)
+  grow('bank', elderX, -0.17, home - 0.8, 7.7, 1.17, 0.9, true)
+  grow('islet', elderX - 0.8, -0.14, home - 1.84, 3.73, 0.76, 0.79)
+  grow('islet', elderX + 1, -0.06, home - 2.38, 1.97, 0.47, 0.71, true)
 
   const materials = {}
   for (const { kind, geos } of groups.values()) {
@@ -335,6 +386,7 @@ export function grove(scene, textures, globals) {
     })
     const mesh = new THREE.Mesh(mergeGeometries(geos), materials[kind])
     mesh.geometry.computeBoundingBox()
+    if (kind === 'elder') mesh.name = 'home'
     mesh.renderOrder = -100 - Math.round(mesh.geometry.boundingBox.max.z)
     scene.add(mesh)
     for (const geo of geos) geo.dispose()

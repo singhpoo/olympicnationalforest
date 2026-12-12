@@ -1,6 +1,15 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { shore, creek } from './journey.js'
+import { shore, creek, forks, islandWidth, home, elderX, extent } from './journey.js'
+
+// Match water and land batches so the camera can cull entire reaches upstream.
+const start = -2
+const reachLength = 12
+export const reaches = Array.from({ length: Math.ceil((extent - start) / reachLength) }, (_, i) => ({
+  from: start + i * reachLength,
+  to: Math.min(extent, start + (i + 1) * reachLength),
+}))
+export const shoalBounds = new THREE.Vector4(-10, start, 20, extent - start)
 
 // Also used by the water. The same air lies between the eye and the base of
 // each tree, its reflection, and the rocks, even at a long grazing angle.
@@ -13,44 +22,101 @@ export const hazeGLSL = `
     return 1. - exp(-.0036*depth*depth);
   }`
 
-function slope(side) {
-  const surface = new THREE.PlaneGeometry(1, 1, 28, 600)
-  const { uv, position } = surface.attributes
-  for (let i = 0; i < position.count; i++) {
-    const d = uv.getY(i) * 60 - 2
-    const s = uv.getX(i)
+function slope(side, from, to) {
+  const rows = Math.ceil((to - from) * 9)
+  const surface = new THREE.PlaneGeometry(1, 1, 22, rows)
+  const { position } = surface.attributes
+  for (let row = 0; row <= rows; row++) {
+    const d = to - (row / rows) * (to - from)
     const bank = shore(d, side)
-    const offset = 1.2 * s + 12 * s * s - 0.35
-    const x = bank + side * offset
-    const relief =
-      0.062 * Math.sin(7 * d + 2 * x) +
-      0.043 * Math.cos(d * 4.3 + x * 8.55) +
-      0.018 * Math.cos(d * 24 + x * 9)
-    position.setXYZ(i, x, 0.36 * Math.atan(1.5 * offset) + 0.11 * offset + relief - 0.06, -d)
+    for (let col = 0; col <= 22; col++) {
+      const s = col / 22
+      const offset = 1.2 * s + 12 * s * s - 0.35
+      const x = bank + side * offset
+      const relief =
+        0.062 * Math.sin(7 * d + 2 * x) +
+        0.043 * Math.cos(d * 4.3 + x * 8.55) +
+        0.018 * Math.cos(d * 24 + x * 9)
+      const h = 0.36 * Math.atan(1.5 * offset) + 0.11 * offset + relief - 0.06
+      position.setXYZ(row * 23 + col, x, h, -d)
+    }
   }
   surface.computeVertexNormals()
   return surface
+}
+
+// Adjacent reaches share a row of vertices. Give them identical lighting too.
+function joinSlopes(near, far) {
+  const count = near.parameters.widthSegments + 1
+  const a = near.attributes.normal
+  const b = far.attributes.normal
+  const n = new THREE.Vector3()
+  const m = new THREE.Vector3()
+  for (let i = 0; i < count; i++) {
+    const j = b.count - count + i
+    n.fromBufferAttribute(a, i).add(m.fromBufferAttribute(b, j)).normalize()
+    a.setXYZ(i, n.x, n.y, n.z)
+    b.setXYZ(j, n.x, n.y, n.z)
+  }
+}
+
+// The middle 24 strips rise to a mossy spine. The last strip on each side
+// skirts below water so the banks meet both channels even at grazing angles.
+function island(center) {
+  const ridge = new THREE.PlaneGeometry(1, 1, 26, 140)
+  const pos = ridge.attributes.position
+  for (let row = 0; row <= 140; row++) {
+    const d = center + 7 - row / 10
+    const half = islandWidth(d)
+    const mid = creek(d)
+    for (let col = 0; col <= 26; col++) {
+      const u = (col - 13) / 12
+      const skirt = Math.abs(u) > 1
+      const x = mid + (skirt ? Math.sign(u) * (half + 0.14) : u * half)
+      const relief =
+        0.064 * Math.sin(2.4 * d + 3 * x) +
+        0.036 * Math.cos(6 * d - x * 7.6) +
+        0.015 * Math.sin(18 * d + x * 11)
+      const h = (0.65 + relief) * Math.min(1, half) * (1 - u * u)
+      pos.setXYZ(row * 27 + col, x, skirt ? -0.15 : h, -d)
+    }
+  }
+  ridge.computeVertexNormals()
+  return ridge
 }
 
 // Build banks and half-submerged stones in the same coordinates as the current.
 // Store the shape of the shoals once, so the shader can wrap the ripples
 // around them without iterating over every individual stone on every frame.
 export function riverbed(scene, textures, globals, random) {
-  const terrain = [slope(-1), slope(1)]
-  const shoreMap = new Uint8Array(512 * 2048)
+  const terrain = reaches.map(({ from, to }) => [slope(-1, from, to), slope(1, from, to)])
+  for (let i = 1; i < terrain.length; i++) {
+    joinSlopes(terrain[i - 1][0], terrain[i][0])
+    joinSlopes(terrain[i - 1][1], terrain[i][1])
+  }
+  const batch = (d) => terrain[Math.floor((d - start) / reachLength)]
+  const density = Math.min(16, Math.floor(4096 / shoalBounds.w))
+  const width = density * shoalBounds.z
+  const height = Math.ceil(density * shoalBounds.w)
+  const shoreMap = new Uint8Array(width * height)
   function shoal(x, d, rx, rz) {
-    const cx = (x + 8) * 32,
-      cy = (d + 2) * 32
-    for (let j = Math.max(0, Math.floor(cy - rz * 75)); j < Math.min(2048, cy + rz * 75); j++) {
-      for (let i = Math.max(0, Math.floor(cx - rx * 75)); i < Math.min(512, cx + rx * 75); i++) {
-        const radius = Math.hypot((i - cx) / (32 * rx), (j - cy) / (32 * rz))
-        const index = j * 512 + i
+    const cx = (x - shoalBounds.x) * density - 0.5
+    const cy = (d - shoalBounds.y) * density - 0.5
+    const sx = rx * density
+    const sy = rz * density
+    for (let j = Math.max(0, Math.floor(cy - sy * 2.2)); j < Math.min(height, cy + sy * 2.2); j++) {
+      for (let i = Math.max(0, Math.floor(cx - sx * 2.2)); i < Math.min(width, cx + sx * 2.2); i++) {
+        const radius = Math.hypot((i - cx) / sx, (j - cy) / sy)
+        const index = j * width + i
         shoreMap[index] = Math.max(shoreMap[index], Math.max(0, 255 - radius * 118))
       }
     }
   }
+  // Only the upper caps break the water. Reuse their topology across the level.
+  const pebble = new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 1.7)
+  const boulder = new THREE.SphereGeometry(1, 16, 7, 0, Math.PI * 2, 1.7)
   function rock(x, d, r) {
-    const geo = new THREE.SphereGeometry(1, 16, 10)
+    const geo = new THREE.BufferGeometry().copy(r < 0.26 ? pebble : boulder)
     const pos = geo.attributes.position
     const dz = r * (0.48 + 0.42 * random())
     const h = r * (0.37 + 0.36 * random())
@@ -63,36 +129,35 @@ export function riverbed(scene, textures, globals, random) {
       pos.setXYZ(i, x + nx * r * (1 + bulge), h * (ny - 0.17 + bulge), -d + nz * dz * (1 + bulge))
     }
     geo.computeVertexNormals()
-    terrain.push(geo)
+    batch(d).push(geo)
     shoal(x, d, r, dz)
   }
   for (const s of [-1, 1]) {
-    for (let d = 1; d < 45; d += 0.28 + random() * 0.52) {
+    for (let d = 1; d < extent - 1; d += 0.28 + random() * 0.52) {
       const r = 0.065 + 0.32 * random() ** 2
       rock(shore(d, s) - s * (random() ** 2 * 0.72), d, r)
     }
   }
-  for (const [d, side, offset, r] of [
-    [3.6, 1, 1.13, 0.42],
-    [5.3, -1, 0.94, 0.24],
-    [8.8, 1, 1.5, 0.4],
-    [12, -1, 0.76, 0.26],
-    [16.8, 1, 0.58, 0.27],
-    [18, -1, 1.35, 0.42],
-    [22, -1, 0.7, 0.26],
-    [24.9, 1, 1.15, 0.26],
-    [28.3, -1, 0.86, 0.32],
-    [30.3, 1, 0.94, 0.43],
-    [34, -1, 1.24, 0.54],
-    [37.5, 1, 1.09, 0.35],
-  ]) {
+  for (let d = 3.6; d < home - 2; d += 1.8 + random() * 2.9) {
+    const side = random() < 0.5 ? -1 : 1
+    const offset = 0.64 + random() * 0.57
+    const r = 0.24 + random() * 0.27
     const x = shore(d, side) - side * offset
     rock(x, d, r)
     rock(x - side * r, d + 0.14, r * 0.48)
     rock(x + side * r, d - 0.34, r * 0.36)
   }
+  for (const fork of forks) {
+    batch(fork.d).push(island(fork.d))
+    for (const side of [-1, 1]) {
+      for (let d = fork.d - 6.7; d < fork.d + 6.7; d += 0.39 + random() * 0.62) {
+        const x = creek(d) + side * (islandWidth(d) + random() * 0.23)
+        rock(x, d, 0.08 + 0.34 * random() ** 2)
+      }
+    }
+  }
   // Fill the base of the final island.
-  rock(creek(42) + 1, 42, 1.65)
+  rock(elderX, home, 1.65)
   const material = new THREE.ShaderMaterial({
     uniforms: { ...globals, bed: { value: textures.bed } },
     side: THREE.DoubleSide,
@@ -134,11 +199,16 @@ export function riverbed(scene, textures, globals, random) {
         gl_FragColor=vec4(mix(c,fogColor(ray),min(.98,fogAmount(depth))),1.);
       }`,
   })
-  const mesh = new THREE.Mesh(mergeGeometries(terrain), material)
-  mesh.renderOrder = -101
-  scene.add(mesh)
-  for (const geo of terrain) geo.dispose()
-  const map = new THREE.DataTexture(shoreMap, 512, 2048, THREE.RedFormat)
+  for (const group of terrain) {
+    for (const geo of group) geo.deleteAttribute('uv')
+    const geometry = mergeGeometries(group)
+    geometry.computeBoundingBox()
+    const mesh = new THREE.Mesh(geometry, material)
+    mesh.renderOrder = -101
+    scene.add(mesh)
+    for (const geo of group) geo.dispose()
+  }
+  const map = new THREE.DataTexture(shoreMap, width, height, THREE.RedFormat)
   map.magFilter = map.minFilter = THREE.LinearFilter
   map.needsUpdate = true
   return map
