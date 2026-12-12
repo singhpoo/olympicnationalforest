@@ -1,6 +1,6 @@
 # Olympic rainforest artwork
 
-Generated with the built-in imagegen tool. The site uses WebP copies in `public/forest/`. Original PNGs are in the ignored local `art/` directory. The arch and briar prompts document the earlier prototype. Those assets are no longer included in the game.
+Generated with the built-in imagegen tool. The site uses WebP copies in `public/forest/`. Uncompressed PNGs are in the ignored local `art/` directory.
 
 ## vista.webp
 
@@ -49,7 +49,3 @@ Use case: stylized-concept. Game environment sprite, a single dense asymmetrical
 ## briar.webp
 
 Use case: stylized-concept. Isolated game asset cutout, on a truly transparent alpha background: one IMPASSABLE thicket wall of looping spiky bramble vines, broad and very thick, rising up like a thorny hedge across a forest path. Dramatic silhouette of arcing knots and tangles. Clearly visible large thorns and no leaves. Dark aubergine black, dark twisted thorny wood with a few glowing ember red fissures, cool blue-green mossy patches at the base, warm copper rim lighting on the spikes against the dark. Dense at bottom, much clearer, more airy, readable spiky vines rising up to curled silhouette of single tendrils above. Colossal wild rose briars. Cinematic high-end fantasy film matte painting realism and painterly light, high detail. Horizontal 2:1 composition. Frame the silhouette completely with a little transparent margin on all four sides. No background or setting or floor. Transparent air in all gaps between the vines. NO fireflies or airborne lights, no text, no people or animals, no UI. Transparent PNG.
-
-## moss.webp
-
-Use case: stylized-concept. A high-quality tileable seamless 3D game material for an enchanted, damp Pacific Northwest old-growth forest at night. Square full bleed macro image of the undulating moss-covered surface of ancient gnarled tree roots on the Olympic Peninsula in Washington. Lush overlapping clumps of emerald cushion moss growing on the crests of long, deeply furrowed, rope-like horizontal roots. Thin hanging fringes of moss, delicate tiny fern leaves, damp brown fibrous bark in the narrow crevices, some strands of lichen. The twisting roots sweep horizontally across the frame like the grain of wood, swerving and merging with one another. About 72% of the surface is covered in thick living green moss and 28% visible dark bark. A breathtaking amount of fine detail, beautifully soft painterly rendering in the style of a fantasy forest matte painting with realistic botanical microdetails. Even diffused cool ambient illumination with no noticeable direction. Vibrant rich woodland greens, velvet deep emerald pockets of shade, restrained celadon highlights. Designed for 3D UV mapping on a series of roots. The entire tile is viewed perpendicular to a continuous surface, should repeat seamlessly both horizontally and vertically. No outside silhouette, no background, no gaps, no border, no sky, no sun, no golden glow, no light shafts, no objects, no stones, no animals or people, no dots of light, no text.

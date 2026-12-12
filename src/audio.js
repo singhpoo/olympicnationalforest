@@ -1,4 +1,4 @@
-// Each phrase has a bass note and three notes for the hanging chimes, in MIDI.
+// Each chapter has a bass note and three notes for the hanging chimes, in MIDI.
 const chords = [
   [50, 57, 62, 64],
   [47, 54, 62, 66],
@@ -10,6 +10,9 @@ const chords = [
 ]
 const cues = {
   start: [57, 62, 64],
+  fork: [62, 69],
+  treasure: [74, 78, 81, 88],
+  lost: [59, 54, 52],
   home: [50, 57, 62, 66, 69, 74],
 }
 
@@ -65,7 +68,6 @@ export function createAudio() {
   function phrase() {
     if (context.state === 'running') {
       const [bass, ...tones] = chords[chapter]
-      chapter = (chapter + 1) % chords.length
       note(bass, 0, 0.017, 10, 2)
       const tone = tones[Math.floor(Math.random() * tones.length)]
       note(tone, 0.8, 0.016, 4)
@@ -113,6 +115,15 @@ export function createAudio() {
     timer = setTimeout(() => context.suspend().catch(() => {}), 220)
   }
 
+  function setChapter(n) {
+    if (chapter === n || !chords[n]) return
+    chapter = n
+    if (enabled) {
+      clearTimeout(timer)
+      timer = setTimeout(phrase, 1800)
+    }
+  }
+
   function play(event) {
     if (!enabled || context.state !== 'running' || voices.size >= 18) return
     if (event === 'ripple') return note(76, 0, 0.014, 0.5, 0.012, 0.53)
@@ -123,5 +134,5 @@ export function createAudio() {
     })
   }
 
-  return { enable, disable, play }
+  return { enable, disable, setChapter, play }
 }

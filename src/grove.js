@@ -1,281 +1,378 @@
 import * as THREE from 'three'
-import { walls, groves, columns, rows, cellSize, home, start } from './maze.js'
-import { bend } from './terrain.js'
-import { seeded, moonlight } from './lighting.js'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { creek, elderX, shore, forks, home, extent, nearFork, gateOffset, channelHalf } from './journey.js'
+import { hazeGLSL } from './riverbed.js'
 
-const vertex = `
+export function seeded(seed) {
+  return () => {
+    seed = (Math.imul(1664525, seed) + 1013904223) >>> 0
+    return seed / 4294967296
+  }
+}
+
+// Distant detail sits beyond the navigable grove. Project angular coordinates
+// into the painted valley so the horizon stays put when the camera dips.
+function valley(scene, texture, globals) {
+  const sky = new THREE.Mesh(
+    new THREE.SphereGeometry(41, 48, 32),
+    new THREE.ShaderMaterial({
+      uniforms: { ...globals, forest: { value: texture } },
+      side: THREE.BackSide,
+      vertexShader: `
+      varying vec3 ray;
+      void main() {
+        ray = position;
+        gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition,1.);
+      }`,
+      fragmentShader: `
+      ${hazeGLSL}
+      varying vec3 ray;
+      uniform sampler2D forest;
+      void main(){
+        vec3 dir = normalize(ray);
+        vec2 uv = vec2(.54 + atan(dir.x,-dir.z)*.425 + .009*cameraPosition.x,
+                       .35 + asin(dir.y)*.96+cameraPosition.y*.012);
+        vec3 c = texture2D(forest,uv).rgb;
+        float reveal = smoothstep(18.,32.,-cameraPosition.z) * .34 + .66 * smoothstep(214.,234.,-cameraPosition.z);
+        float trees = mix(.055,.62,reveal)*smoothstep(.02,.34,dir.y);
+        c = mix(fogColor(dir),c*vec3(.23,.48,.65),trees);
+        gl_FragColor = vec4(c,1.);
+      }`,
+    }),
+  )
+  sky.frustumCulled = false
+  sky.renderOrder = 4
+  scene.add(sky)
+}
+
+const leafVertex = `
   attribute vec3 tint;
-  varying vec3 world,shade;
+  varying vec3 shade, world;
   varying vec2 tc;
-  void main() {
-    world=position;
-    tc=uv;
-    shade=tint;
-    gl_Position=projectionMatrix * viewMatrix * vec4(position,1.);
+  void main(){
+    tc = uv;
+    shade = tint;
+    world = position;
+    gl_Position = projectionMatrix * viewMatrix * vec4(position,1.);
   }`
-const fragment = `
-  ${moonlight}
-  uniform float homeReveal;
+const leafFragment = `
+  ${hazeGLSL}
+  uniform sampler2D noiseMap;
+  uniform float time;
   uniform sampler2D art;
-  varying vec3 world,shade;
+  uniform float pulse, homeReveal;
+  uniform vec3 fly, archLight;
+  varying vec3 shade, world;
   varying vec2 tc;
-  void main() {
-    vec2 st=tc;
+  void main(){
+    if(world.y<0.) discard;
+    vec2 sampleUV = tc;
     #ifdef SPRUCE
-      if(tc.y>.87) st.y=.87-abs(mod(tc.y-.87+.22,.44)-.22);
+      if(tc.y>.87) sampleUV.y=.87-abs(mod(tc.y-.87+.22,.44)-.22);
     #endif
-    vec4 raw=texture2D(art,st);
-    if(raw.a<.36||world.y<.012) discard;
-    float fade=1.;
+    vec4 texel = texture2D(art,sampleUV);
+    float alpha = texel.a;
     #ifdef BANK
-      if(tc.x<.02||tc.x>.98)discard;
+      alpha *= smoothstep(0.,.055,min(tc.x,1.-tc.x));
     #endif
-    #if defined(MAPLE) || defined(SPRUCE) || defined(BOUGH)
-      // Near-side trunks dissolve above their roots as the camera crosses
-      // them. The player can always see the channel immediately below.
-      float side=smoothstep(.6,3.7,abs(world.x-fly.x));
-      float behind=smoothstep(-1.05,.8,world.z-fly.z);
-      float over=smoothstep(1.25,2.95,world.y);
-      fade-=over*behind*(1.-.81*side);
-      fade*=1.-smoothstep(1.2,3.6,world.z-fly.z)*over;
-      #ifdef MAPLE
-        fade*=1.-smoothstep(.89,1.,tc.x);
-        fade*=smoothstep(.0,.06,tc.x);
-      #endif
-      #ifdef SPRUCE
-        fade*=smoothstep(0.,.12,min(tc.x,1.-tc.x));
-      #endif
-      #ifdef BOUGH
-        fade*=smoothstep(0.,.21,min(tc.x,1.-tc.x));
-      #endif
-      fade*=smoothstep(-.01,.14,world.y);
-      if(fade<.05)discard;
+    #ifdef FERN
+      alpha *= smoothstep(0.,.12,tc.y);
     #endif
-    float warmth=dot(raw.rgb,vec3(.43,.43,.14));
-    vec3 green=mix(vec3(warmth),raw.rgb,.6);
-    vec3 c=green*vec3(.34,.77,1.03)+vec3(.015,.054,.089)*warmth;
-    c+=vec3(.072,.16,.22)*smoothstep(.42,.93,warmth);
-    c*=shade*canopy(world);
-    c+=(.079+.52*raw.g)*lamp(world);
-    #ifdef MYCENA
-      float groveHue=smoothstep(-.8,.8,sin(.263*world.x+.153*world.z));
-      vec3 luminous=mix(vec3(.84,.51,.99),vec3(.35,.96,.65),groveHue);
-      c+=raw.rgb*luminous*(.8+.12*sin(time*1.15+world.x));
+    #ifdef MAPLE
+      alpha *= smoothstep(0.,.14,1.-tc.x) * smoothstep(0.,.06,tc.x);
+      alpha *= smoothstep(0.,.07,1.-tc.y+sin(76.*tc.x)*.009);
     #endif
-    c*=.45+.55*smoothstep(.02,.25,world.y);
-    c=mist(c,world);
+    if(alpha<.32) discard;
+    vec3 offset = world-cameraPosition;
+    float depth = length(offset);
+    vec3 ray = offset/depth;
+    vec3 c = texel.rgb * shade;
+    // Cool, dappled light under the canopy. Keep the warm edges on the moss.
+    vec2 ground = world.xz + vec2(.66,-.16)*world.y;
+    float cloud = texture2D(noiseMap, ground*.006 + vec2(.00045*time,0.)).r;
+    float moon = smoothstep(.32,.74,cloud);
+    float light = max(0., c.r-.52*c.b);
+    vec3 warm = vec3(1.,.67,.255);
+    c = c*vec3(.38,.69,1.03) + vec3(.0,.009,.022);
+    c *= .72+.39*moon;
+    c += vec3(.34,.56,.74)*light*(.18+.44*moon);
+    c += warm*smoothstep(.38,.78,light)*(.09+.17*moon);
     #ifdef ELDER
-      fade=homeReveal;
-      c=mix(c,raw.rgb*vec3(.77,.68,.56)+vec3(.41,.232,.055)*smoothstep(.6,1.,raw.r),homeReveal);
+      c = texel.rgb*vec3(.61,.70,.6);
+      c += vec3(.4,.218,.046)*smoothstep(.64,1.,texel.r);
     #endif
-    gl_FragColor=vec4(c,fade);
+    #ifdef ARCH
+      // An answering light travels up the moss on the chosen arch.
+      vec2 gate=world.xz-archLight.xy;
+      float rim=(1.-smoothstep(1.6,3.2,abs(gate.x))) * (1.-smoothstep(1.,2.,abs(gate.y)));
+      float climb=smoothstep(0.,1.8,7.5*archLight.z-world.y);
+      c+=warm*rim*climb*(.13+.58*light);
+    #endif
+    #ifdef MYCENA
+      c = texel.rgb*vec3(.48,.9,1.06)+vec3(.015,.105,.12)*texel.b;
+    #endif
+    #ifdef BRIAR
+      if(depth>12.) discard;
+      c = texel.rgb * vec3(1.2,.62,.8) + vec3(.15,.012,.02)*texel.r;
+    #endif
+    float contact = smoothstep(.0,.17,world.y);
+    c *= .55 + .45*contact;
+    vec3 local = fly-world;
+    c += pulse * warm * (.32*c.g+.074) / (.4+dot(local,local)*1.4);
+    float fog = fogAmount(depth);
+    vec3 mist = fogColor(ray);
+    float drift = texture2D(noiseMap, world.xz*.012+vec2(.001*time,0.)).r;
+    float low = (1.-smoothstep(.18,2.1,world.y))*drift;
+    fog += low*.18*smoothstep(5.,15.,depth);
+    #ifdef ELDER
+      fog *= 1.-.52*smoothstep(.12,2.4,world.y)*(1.-smoothstep(11.,24.,depth));
+    #endif
+    #ifdef ELDER
+      fog = mix(1.,fog,homeReveal);
+    #endif
+    #ifdef BRIAR
+      fog = mix(fog,1.,smoothstep(7.,12.,depth));
+    #endif
+    c = mix(c,mist,min(1.,fog));
+    gl_FragColor = vec4(c,1.);
   }`
 
-// Cards bow into the scene at the roots. Large trunk cards share the same
-// world space as the sculpted bank underneath, with no yawing billboards.
-export function grove(world, textures, globals) {
-  const random = seeded(4218)
-  const range = (a, b) => a + random() * (b - a)
+export function grove(scene, textures, globals) {
+  valley(scene, textures.vista, globals)
+  const rand = seeded(2103)
+  const range = (a, b) => a + (b - a) * rand()
   const groups = new Map()
-  function plant(kind, x, z, y, w, h, light = 1, flip = false, angle = 0, lean = 0) {
-    const trunk = kind === 'spruce' || kind === 'maple' || kind === 'elder'
-    const key = kind + Math.floor(x / 15) + ',' + Math.floor(z / (trunk || kind === 'bough' ? 3 : 15))
-    if (!groups.has(key)) groups.set(key, { kind, pos: [], uv: [], tint: [], tri: [] })
-    const { pos, uv, tint, tri } = groups.get(key)
-    const base = pos.length / 3
-    const cols = trunk ? 13 : 5,
-      rows = trunk ? 14 : 4
-    const shadow = range(0.9, 1.1) * light
+  // Curved bark, sloping roots and arched branches share a small set of
+  // matte textures. Build them in world space and batch by species and reach.
+  function grow(kind, x, base, d, w, h, brightness, flip = false, angle = 0, lean = 0) {
+    const large = ['maple', 'spruce', 'elder'].includes(kind)
+    const segments = large ? 17 : 8
+    const geo = new THREE.PlaneGeometry(1, 1, segments, large ? 18 : 5)
+    const { uv, position } = geo.attributes
+    const tint = []
     const pivot = kind === 'maple' ? 0.22 : 0.5
-    const center = bend(x, z)
-    // Keep the southern bank low in the entrance clearing.
-    if (z > start.z + 1.18 && Math.abs(x - start.x) < 4) {
-      if (kind === 'sword' || kind === 'bank' || kind === 'islet') {
-        y *= 0.52
-        h *= 0.62
+    const warm = range(0.84, 1.05)
+    for (let i = 0; i < position.count; i++) {
+      const u = uv.getX(i),
+        v = uv.getY(i)
+      const across = (u - pivot) * (flip ? -1 : 1)
+      let dx = across * w,
+        y = base + v * h,
+        dz = 0
+      if (large) {
+        const bark = Math.exp(-34 * across * across)
+        const flare = Math.exp(-v * 16)
+        dz += (0.065 * bark + 0.07 * flare) * w
+        dx += lean * v
+        if (kind === 'spruce' && v > 0.88) {
+          y += (v - 0.88) * 125
+          uv.setY(i, (y - base) / h)
+        }
+        if (kind === 'maple') {
+          // Tuck the broad outer roots down into the bank.
+          const bottom = 1 - THREE.MathUtils.smoothstep(v, 0.15, 0.51)
+          dx -= bottom * 0.43 * across * w
+          y -= bottom * (0.15 + Math.abs(across) * 0.92)
+        }
+      } else if (kind === 'bank') {
+        dz += w * (0.07 * Math.cos(u * 6.28 - 3.14) - v * 0.13)
+        y += h * (0.06 * Math.sin(d + u * 11) - Math.pow(2 * across, 6) * 1.49)
+      } else if (kind === 'bough') {
+        dz += 0.4 * Math.sin(u * 6 + d)
+        y += lean * across
+      } else {
+        dz += w * 0.095 * (1 - 4 * across * across)
+        y += v * lean * across
+      }
+      position.setXYZ(
+        i,
+        x + dx * Math.cos(angle) + dz * Math.sin(angle),
+        y,
+        -d + dz * Math.cos(angle) - dx * Math.sin(angle),
+      )
+      tint.push(brightness * warm, brightness, brightness * (2 - warm))
+    }
+    geo.setAttribute('tint', new THREE.Float32BufferAttribute(tint, 3))
+    const key = kind + '_' + Math.floor(d / 11)
+    if (!groups.has(key)) groups.set(key, { kind, geos: [] })
+    groups.get(key).geos.push(geo)
+  }
+
+  for (const side of [-1, 1]) {
+    // Irregular overlapping banks. The clumps at the waterline are separate
+    // from the higher terraces, leaving room for the roots of the old giants.
+    for (let d = -1; d < extent; d += range(1.15, 1.9)) {
+      const bank = shore(d, side)
+      grow(
+        'bank',
+        bank + side * 0.64,
+        -0.22,
+        d,
+        range(4.1, 5.6),
+        range(0.89, 1.36),
+        range(0.49, 0.88),
+        rand() < 0.5,
+        -side * range(0.72, 1.08),
+      )
+      grow(
+        'bank',
+        bank + side * 3,
+        0.03,
+        d + 0.37,
+        range(5.2, 7.9),
+        range(1.16, 2.28),
+        range(0.36, 0.69),
+        rand() < 0.5,
+        -side * range(0.15, 0.81),
+      )
+      const size = range(0.62, 1.48)
+      grow(
+        'sword',
+        bank + side * range(0.24, 1.44),
+        range(0.14, 0.5),
+        d + 0.19,
+        size,
+        size * range(0.62, 1.16),
+        range(0.51, 1.07),
+        side > 0,
+        -side * range(0.25, 0.88),
+        range(-0.2, 0.18),
+      )
+    }
+    for (let d = 1.6; d < extent; d += range(1.32, 3.34)) {
+      const w = range(0.59, 2.27)
+      grow(
+        'islet',
+        shore(d, side) - side * range(0.19, 0.68),
+        -w * 0.045,
+        d,
+        w,
+        w * range(0.2, 0.39),
+        range(0.66, 1.04),
+        rand() < 0.5,
+        -side * range(-0.29, 0.22),
+      )
+    }
+    for (let d = 1; d < extent; d += range(1.83, 3.86)) {
+      const x = shore(d, side) + side * range(4.9, 10.8)
+      const w = range(2.6, 6.4)
+      grow('spruce', x, 0, d, w, range(10, 17), range(0.34, 0.66), rand() < 0.5, 0, range(-2, 2))
+      grow(
+        'bough',
+        x - side * 2,
+        range(3.9, 7.5),
+        d - 0.3,
+        range(6.1, 11),
+        range(2.5, 4.9),
+        range(0.33, 0.62),
+        side < 0,
+        0,
+        range(-2, 2),
+      )
+    }
+  }
+
+  // Leave a broad sightline into each fork. The groves between them range
+  // from low tunnels of moss to open water and tall stands of spruce.
+  for (const side of [-1, 1]) {
+    for (let d = side === 1 ? 3.3 : 5.4; d < extent; d += range(4.8, 7.8)) {
+      const f = nearFork(d)
+      const open = f && Math.abs(f.d - d) < 12
+      // Keep the inside of tight bends low, so an approaching player can
+      // see the far arch between roots even in a tall, narrow view.
+      const inset = f && d < f.d ? Math.max(0, side * (creek(f.d) - creek(d)) - 0.6) : 0
+      const x = shore(d, side) + side * ((open ? 2.62 : range(1.5, 2.6)) + inset)
+      const lean = range(-1.52, 1.52)
+      const bright = range(0.54, 0.96)
+      const w = range(3.68, 5.44)
+      grow('spruce', x, -0.19, d, w, range(9, 14), bright, side < 0, -side * 0.15, lean)
+      if (!open && (d < 6 || rand() < 0.59)) {
+        grow(
+          'maple',
+          x,
+          -0.05,
+          d - 0.27,
+          range(6.35, 7.58),
+          range(6.6, 8.32),
+          bright,
+          side > 0,
+          -side * 0.28,
+          lean * 0.5,
+        )
+      }
+      if (!open || rand() < 0.26) {
+        const span = range(6.35, 8.9)
+        const base = range(2.68, 4.15) + (open ? 2 : 0)
+        grow(
+          'bough',
+          x - side * 2.3,
+          base,
+          d - 0.48,
+          span,
+          span * 0.34,
+          bright,
+          side < 0,
+          -side * 0.2,
+          range(-0.77, 0.74),
+        )
       }
     }
-    for (let j = 0; j <= rows; j++) {
-      const v = j / rows
-      for (let i = 0; i <= cols; i++) {
-        const u = i / cols
-        const offset = (u - pivot) * (flip ? -1 : 1)
-        let across = offset * w,
-          rise = v * h,
-          depth = 0
-        if (trunk) {
-          depth += w * (0.077 * Math.exp(-33 * offset * offset) + 0.074 * Math.exp(-v * 17))
-          across += lean * v
-          if (kind === 'spruce') {
-            const root = 1 - THREE.MathUtils.smoothstep(v, 0.06, 0.37)
-            across *= 1 - root * 0.48
-            rise -= root * (0.14 + Math.abs(offset) * 1.21)
-            if (v > 0.86) rise += (v - 0.86) * 75
-          }
-          if (kind === 'maple') {
-            const flare = 1 - THREE.MathUtils.smoothstep(v, 0.14, 0.5)
-            across *= 1 - flare * 0.73
-            rise -= flare * (0.15 + Math.abs(offset) * 0.93)
-          }
-        } else if (kind === 'bough') {
-          depth = 0.45 * Math.sin(u * 6 + z)
-          rise += lean * offset
-        } else {
-          depth = w * 0.1 * (1 - 4 * offset * offset) - v * h * 0.46
-          rise += offset * v * lean
-          if (kind === 'bank' || kind === 'islet') {
-            rise -= h * Math.pow(2 * offset, 6) * 1.22 + 0.15 * (1 - v)
-            depth -= w * 0.17 * offset * offset
-          }
-        }
-        pos.push(
-          center.x + across * Math.cos(angle) + depth * Math.sin(angle),
-          y + rise,
-          center.z + depth * Math.cos(angle) - across * Math.sin(angle),
+    for (let d = 6; d < home; d += range(3.7, 9.5)) {
+      const cluster = range(0.48, 1.02)
+      if ((d > 38 && d < 73) || (d > 108 && d < 151) || (d > 186 && d < 228) || rand() < 0.21) {
+        grow(
+          'mycena',
+          shore(d, side) - side * 0.15,
+          -0.03,
+          d,
+          cluster,
+          cluster * 0.65,
+          1,
+          side === 1,
+          -side * 0.23,
         )
-        tint.push(shadow, light, light * 1.09)
-        uv.push(u, kind === 'spruce' && v > 0.86 ? rise / h : v)
-        if (i && j) {
-          const k = base + j * (cols + 1) + i
-          tri.push(k - cols - 2, k - cols - 1, k - 1, k - 1, k - cols - 1, k)
-        }
       }
     }
   }
 
-  function giant(x, z, w, flip, high = false) {
-    const lean = range(-1.3, 1.3)
-    const hue = range(0.78, 1.1)
-    plant('spruce', x, z, 0.0, w, w * range(2.28, 3.2), hue, flip, range(-0.31, 0.31), lean)
-    if (high || random() < 0.47) {
-      plant('maple', x, z, 0.06, w * 1.92, w * 2.04, hue, flip, range(-0.12, 0.12), lean)
-    }
-    const reach = w * range(1.8, 2.8)
-    plant(
-      'bough',
-      x + (flip ? -1 : 1) * w * 0.6,
-      z,
-      range(3.2, 5.45),
-      reach,
-      reach * 0.34,
-      hue,
-      flip,
-      0.06,
-      lean,
-    )
-    plant('bank', x, z + 0.18, 0.08, w * 0.98, w * 0.45, 1.06, !flip, 0)
-  }
-  // The outer woods run in several overlapping bands. Leave the clearing
-  // beyond the last narrows open for the golden maple.
-  const width = columns * cellSize,
-    depth = rows * cellSize
-  for (const side of [-1, 1])
-    for (let i = 0; i < 3; i++) {
-      const distance = 1.55 + i * 3.25
-      for (let v = -4; v < depth + 4; v += range(2.55, 4.05)) {
-        const d = distance + range(-0.52, 0.74)
-        const x = side === -1 ? -d : width + d,
-          z = side === -1 ? -d : depth + d
-        giant(x, v, range(3.68, 6.19), side === 1)
-        if (side === 1 || Math.abs(v - home.x) > 4 || i === 2) giant(v, z, range(3.84, 5.9), v > width / 2)
-        plant('bank', x, v, 0.26, 7, 2.37, 1, true, 0.72 * side)
-        plant('bank', v, z, 0.09, 6.1, 2.2)
+  for (const [i, f] of forks.entries()) {
+    const c = creek(f.d)
+    grow('spruce', c, 0.32, f.d + 1.75, 4.78, range(11, 16), 0.7, i % 2 === 0, 0, range(-0.74, 0.74))
+    grow('islet', c, -0.08, f.d - 5.8, 2.25, 0.82, 0.8)
+    grow('bank', c, 0.14, f.d - 4.65, 3.35, 1.33, 0.96, i % 2 === 1)
+    grow('bank', c, 0.37, f.d - 2.25, 4.26, 1.35, 0.83, i % 2 === 0)
+    for (const side of [-1, 1]) {
+      for (let z = -3.65; z < 6; z += 1.8) {
+        const x = creek(f.d + z) + side * 1.1
+        grow('bank', x, -0.08, f.d + z, 3.26, 1.33, 0.81, rand() < 0.5, side * 1.32)
+        grow('sword', x, 0.18, f.d + z + 0.83, 1.04, 0.94, 0.93, side < 0)
       }
-    }
-  for (const [i, { x, z }] of groves.entries()) {
-    giant(x, z - 0.24, range(3.65, 4.52), i % 2 === 0, true)
-    plant('bank', x, z + 0.85, 0.39, 3.85, 1.38)
-    if (i % 3 === 0) plant('mycena', x + 0.75, z + 1.81, 0.85, 1.08, 0.72)
-  }
-  const nodes = new Map()
-  for (const { x1, z1, x2, z2 } of walls) {
-    const dx = x2 - x1,
-      dz = z2 - z1
-    const point = (t, side = 0) => [
-      x1 + dx * t + (dz / cellSize) * side,
-      z1 + dz * t - (dx / cellSize) * side,
-    ]
-    for (const t of [0, 1]) {
-      const [x, z] = point(t)
-      const key = x.toFixed(1) + ',' + z.toFixed(1)
-      const node = nodes.get(key) || { x, z, count: 0 }
-      node.count++
-      nodes.set(key, node)
-    }
-    for (let j = 0; j < 3; j++) {
-      const size = range(0.71, 1.35)
-      plant(
-        'sword',
-        ...point((j + random()) / 3, range(-0.34, 0.34)),
-        range(0.35, 0.65),
-        size,
-        size * range(0.61, 0.94),
-        range(0.73, 1.29),
-        random() < 0.5,
-        range(-0.82, 0.82),
-        range(-0.17, 0.17),
-      )
-    }
-    plant(
-      'bank',
-      ...point(range(0.31, 0.64)),
-      0.24,
-      range(2.04, 3.49),
-      range(0.85, 1.22),
-      range(0.85, 1.34),
-      random() < 0.5,
-      dz ? 1.21 : 0.24,
-    )
-    if (random() < 0.29)
-      plant(
-        'islet',
-        ...point(random(), range(-0.48, 0.48)),
-        0.08,
-        range(1.68, 2.32),
-        range(0.48, 0.83),
-        1.07,
-        random() < 0.5,
-      )
-    if (random() < 0.072) plant('mycena', ...point(random(), 0.43), 0.44, range(0.68, 0.93), 0.6)
-  }
-  for (const { x, z, count } of nodes.values()) {
-    if (x < 1 || x > width - 1 || z < 1 || z > depth - 1) continue
-    if (z < 14 && Math.abs(x - home.x) < 3) continue
-    if (count > 1 && random() < 0.275) giant(x, z, range(1.91, 2.98), random() > 0.5)
-    else if (count === 1 || random() < 0.34) {
-      plant('islet', x, z, 0.18, range(1.52, 2.11), range(0.8, 1.2), 1.1, random() < 0.5)
-      plant('sword', x, z, 0.68, 1.23, 0.97, 1.16, random() < 0.5, 0.3)
+      const x = c + side * channelHalf
+      // Both passages are real openings. The wrong route narrows into briars.
+      grow('arch', x, -0.12, f.d + gateOffset, 6.8, 5.78, 0.77, side === 1)
+      if (side !== f.side) grow('briar', x, -0.18, f.d + 2.15, 5.06, 2.78, 0.84, side < 0)
+      grow('mycena', x - side * 1.4, 0.04, f.d - 4.59, 0.75, 0.49, 1, side < 0)
     }
   }
-  for (const side of [-1, 1]) {
-    const x = start.x + 1.95 * side
-    giant(x, start.z - 2.25, 2.72, side > 0, true)
-    plant('sword', x, start.z - 1.24, 0.36, 1.78, 1.24, 1.1, side < 0)
-    plant('mycena', x - side * 0.46, start.z - 1.12, 0.31, 1.06, 0.72)
-    giant(home.x + side * 3.67, -0.81, 3.2, side > 0)
-  }
-  plant('elder', home.x, -1.72, 0.16, 7.08, 6.79)
+  grow('elder', elderX, -0.17, home, 7.6, 7.46, 1)
+  grow('bank', elderX, -0.17, home - 0.8, 7.7, 1.17, 0.9, true)
+  grow('islet', elderX - 0.8, -0.14, home - 1.84, 3.73, 0.76, 0.79)
+  grow('islet', elderX + 1, -0.06, home - 2.38, 1.97, 0.47, 0.71, true)
+
   const materials = {}
-  for (const { kind, pos, uv, tint, tri } of groups.values()) {
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
-    geo.setAttribute('tint', new THREE.Float32BufferAttribute(tint, 3))
-    geo.setIndex(tri)
-    const tall = ['spruce', 'maple', 'bough', 'elder'].includes(kind)
+  for (const { kind, geos } of groups.values()) {
     materials[kind] ??= new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
-      forceSinglePass: true,
-      transparent: tall,
-      depthWrite: !tall,
       uniforms: { ...globals, art: { value: textures[kind] } },
-      defines: { [kind.toUpperCase()]: 1 },
-      vertexShader: vertex,
-      fragmentShader: fragment,
+      defines: { [kind === 'sword' ? 'FERN' : kind.toUpperCase()]: 1 },
+      side: THREE.DoubleSide,
+      vertexShader: leafVertex,
+      fragmentShader: leafFragment,
     })
-    const mesh = new THREE.Mesh(geo, materials[kind])
+    const mesh = new THREE.Mesh(mergeGeometries(geos), materials[kind])
+    mesh.geometry.computeBoundingBox()
     if (kind === 'elder') mesh.name = 'home'
-    mesh.renderOrder = Math.floor(pos[2])
-    world.add(mesh)
+    mesh.renderOrder = -100 - Math.round(mesh.geometry.boundingBox.max.z)
+    scene.add(mesh)
+    for (const geo of geos) geo.dispose()
   }
 }

@@ -1,88 +1,156 @@
-import { cellSize, home, start, walls, wallWidth } from './maze.js'
+import { start, finish, forks, routeStart, clamp, split, clear } from './journey.js'
 
-const speed = 3.1
-const clearance = wallWidth / 2 + 0.15
-const landingTime = 3.5
-
-// Allow room for the firefly's wings beside the roots and fallen trees.
-// Clip each axis separately so diagonal flight can slide along a trunk.
-const barriers = walls.map(({ x1, x2, z1, z2 }) => ({
-  left: x1 - clearance,
-  right: x2 + clearance,
-  top: z1 - clearance,
-  bottom: z2 + clearance,
+export const scores = { fork: 50, treasure: 100, home: 500 }
+export const findLimit = 1.62
+export const treasureRange = 9
+const { abs, sign, max, min, exp } = Math
+// Hidden close to the ferns on either side.
+// The position and pickup footprint belong to the game, even without WebGL.
+export const secrets = forks.map((f, i) => ({
+  d: f.d - [19.2, 23.7, 19.3, 26, 19.4, 14.5][i],
+  side: [-1, 1, 1, -1, -1, 1][i],
 }))
 
 export function newGame() {
   return {
-    x: start.x,
-    z: start.z,
+    p: start,
+    x: 0,
     vx: 0,
-    vz: 0,
-    phase: 'intro',
+    speed: 0,
     time: 0,
     elapsed: 0,
     landing: 0,
-    reveal: 0,
+    phase: 'intro',
+    index: 0,
+    branch: 0,
+    lost: 0,
+    waiting: null,
+    returning: false,
+    treasures: forks.map(() => false),
     points: 0,
+    fault: 0,
     events: [],
+    last: null,
+    pickup: null,
   }
 }
 
-function move(s, dx, dz, dt) {
-  let x = s.x + dx
-  let z = s.z + dz
-  // The open intervals let a player turn while touching a fallen tree.
-  if (dx) {
-    for (const b of barriers) {
-      if (s.z <= b.top || s.z >= b.bottom) continue
-      if (s.x <= b.left && x > b.left) x = b.left
-      if (s.x >= b.right && x < b.right) x = b.right
-    }
-  }
-  if (dz) {
-    for (const b of barriers) {
-      if (x <= b.left || x >= b.right) continue
-      if (s.z <= b.top && z > b.top) z = b.top
-      if (s.z >= b.bottom && z < b.bottom) z = b.bottom
-    }
-  }
-  s.vx = (x - s.x) / dt
-  s.vz = (z - s.z) / dt
-  s.x = x
-  s.z = z
+export function emit(s, type, which = 0) {
+  const event = { type, which, time: s.time, at: s.elapsed, chapter: s.index }
+  s.events.push(event)
+  s.last = event
+  if (type === 'treasure') s.pickup = event
+  s.points += scores[type] ?? 0
+}
 
-  // Roots enclose the final path on both sides. The glow recedes if the
-  // player flies back out, and stays hidden on the adjoining paths.
-  const distance = z - home.z
-  const approach = Math.min(1, Math.max(0, (3.5 * cellSize - distance) / (2.3 * cellSize)))
-  s.reveal = Math.abs(x - home.x) < cellSize / 2 ? approach * approach * (3 - 2 * approach) : 0
-  if (Math.hypot(x - home.x, distance) <= 0.38 * cellSize) {
+export function treasureInView(s, i) {
+  if (s.phase !== 'playing' || i !== s.index || !secrets[i] || s.treasures[i]) return false
+  const ahead = secrets[i].d - s.p
+  return ahead > -1.85 && ahead < treasureRange
+}
+
+export function collectTreasure(s, i) {
+  if (!treasureInView(s, i)) return false
+  s.treasures[i] = true
+  emit(s, 'treasure', i)
+  return true
+}
+export const unlocked = (s) => s.index === forks.length
+export const bestScore = forks.length * (scores.fork + scores.treasure) + scores.home
+
+// Keep the record on this browser. Scoring also works if storage is disabled.
+export function saveBest(points, storage) {
+  const key = 'pooja.way-home.best.trails'
+  try {
+    const store = storage ?? globalThis.localStorage
+    const saved = Number(store.getItem(key))
+    if (Number.isInteger(saved) && saved >= points && saved <= bestScore) return saved
+    store.setItem(key, String(points))
+    return points
+  } catch {
+    return null
+  }
+}
+
+function move(s, input, dt) {
+  const f = forks[s.index]
+  const limit = routeStart(s.index)
+  let vx = input.x * 2.36
+  let speed = input.z * (input.z < 0 ? 1.98 : 1.11)
+  if (s.returning) {
+    speed = s.fault > 0 ? 0 : -3.35
+    vx = -s.x * 4
+  }
+  s.vx += (vx - s.vx) * (1 - exp(-dt * 13))
+  s.x = min(findLimit, max(-findLimit, s.x + s.vx * dt))
+  if (abs(s.x) >= findLimit) s.vx = 0
+  s.speed += (speed - s.speed) * (1 - exp(-dt * 8.4))
+  let next = min(finish, max(limit, s.p + s.speed * dt))
+  s.waiting = null
+  if (f) {
+    if (s.returning) {
+      if (next <= f.d + split - 1.45) {
+        s.returning = false
+        s.branch = 0
+        s.speed = 0
+        s.vx = 0
+        s.x = 0
+        emit(s, 'retry')
+      }
+    } else {
+      const secret = secrets[s.index]
+      if (abs(secret.d - next) < 0.97 && s.x * secret.side > 1.13) collectTreasure(s, s.index)
+      const choicePoint = f.d + split
+      if (next < choicePoint && s.branch) s.branch = 0
+      if (next >= choicePoint && !s.branch) {
+        if (abs(s.x) < 0.58) {
+          next = choicePoint
+          s.waiting = { kind: 'fork' }
+          s.speed = 0
+        } else {
+          s.branch = sign(s.x)
+          emit(s, 'choose')
+        }
+      }
+      if (s.branch && s.branch !== f.side && next >= f.d - 0.25) {
+        s.returning = true
+        s.fault = 0.96
+        s.speed = 0
+        s.lost++
+        emit(s, 'lost')
+      }
+      if (s.branch === f.side && next >= f.d + clear) {
+        emit(s, 'fork', s.index)
+        s.index++
+        s.branch = 0
+      }
+    }
+  }
+  s.p = next
+  if (s.p <= limit) s.speed = max(0, s.speed)
+  if (unlocked(s) && s.p >= finish) {
     s.phase = 'landing'
-    s.vx = s.vz = 0
-    s.points = 500
-    s.events.push({ type: 'home' })
+    s.speed = 0
+    emit(s, 'home')
   }
 }
 
+// No wall-clock dependencies. Replays at different refresh rates use the
+// same pickup windows. Each update emits one-shot effects for the view.
 export function tick(s, input, dt, still = false) {
   s.events.length = 0
-  if (s.phase === 'paused' || !(dt > 0)) return
+  if (s.phase === 'paused') return
+  if (s.phase === 'intro' && (input.z || input.x)) {
+    s.phase = 'playing'
+    emit(s, 'start')
+  }
   if (!still) s.time += dt
-  if (s.phase === 'intro' && (input.x || input.z)) s.phase = 'playing'
   if (s.phase === 'landing') {
-    s.landing = still ? landingTime : Math.min(landingTime, s.landing + dt)
-    if (s.landing >= landingTime) s.phase = 'won'
+    s.landing += still ? 4 : dt
+    if (s.landing >= 3.5) s.phase = 'won'
   }
   if (s.phase !== 'playing') return
-
-  const scale = speed / Math.max(1, Math.hypot(input.x, input.z))
-  // Subdivide long frames to keep corner collisions and the arrival radius
-  // consistent even if the browser stalls while a key is held.
-  const steps = Math.max(1, Math.ceil((speed * dt) / 0.2))
-  const step = dt / steps
-  for (let i = 0; i < steps && s.phase === 'playing'; i++) {
-    s.elapsed += step
-    move(s, input.x * scale * step, input.z * scale * step, step)
-  }
+  s.elapsed += dt
+  s.fault = clamp(s.fault - dt)
+  move(s, input, dt)
 }
