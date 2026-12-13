@@ -77,13 +77,17 @@ export function stream(scene, textures, mirror, globals, shoals) {
         vec2 warp = texture2D(noiseMap, flow*vec2(.009,repeatRate(.009))).rg - .5;
         vec2 shoalUV = (vec2(world.x,-world.z)-shoalBounds.xy)/shoalBounds.zw;
         float stone = texture2D(shoals,shoalUV).r;
-        float wake = smoothstep(.02,.44,stone) * (1.-smoothstep(.46,.6,stone));
-        float curl = sin(stone*55.+time*5.+warp.x*6.);
+        // Break the wake into moving highlights and fade out crests once
+        // they become finer than a pixel on the far side of the pool.
+        float phase = stone*28.+time*3.7+warp.x*7.+warp.y*4.;
+        float wake = smoothstep(.02,.44,stone) * (1.-smoothstep(.46,.6,stone))
+                   * (1.-smoothstep(.75,3.,fwidth(phase)));
+        float curl = sin(phase);
         vec2 slope = (texture2D(noiseMap, (flow+warp*.138)*vec2(.042,repeatRate(.164))).rg - .5)*.43;
         slope += (texture2D(noiseMap, (p-vec2(.1,.23)*time+warp*.085)*vec2(.091,repeatRate(.265))).rg-.5)*.33;
         slope += warp * .16;
         slope *= (.4 + nearby*.6) * (.85 + .5*(1.-shore));
-        slope.y += wake * curl * .16;
+        slope.y += wake * curl * .093;
         for(int i=0; i<4; ++i) {
           float age = time-drops[i].z;
           if(age >= 0. && age < 2.4) {
@@ -138,9 +142,10 @@ export function stream(scene, textures, mirror, globals, shoals) {
         vec3 N = normalize(vec3(slope.x*.38,1.,slope.y*.63));
         float spec = pow(max(dot(H,N),0.), 195.);
         water += pulse * vec3(1.,.65,.17) * (spec * .88 + glow * .095);
-        float shade = (.25+.75*shore)*(1.-.54*smoothstep(.29,.57,stone));
+        float shade = (.36+.64*shore)*(1.-.38*smoothstep(.29,.57,stone));
         water *= shade;
-        water += vec3(.27,.47,.53) * wake * smoothstep(.58,1.,curl)*(.42+warp.g);
+        water += vec3(.13,.27,.33) * wake * smoothstep(.38,1.,curl)
+               * smoothstep(-.08,.36,warp.g-slope.y*1.6);
         // The mirror camera already sees mist along the reflected path.
         // Only the bed and surface highlights need the full air layer here.
         vec3 mist = fogColor(-v,dist);

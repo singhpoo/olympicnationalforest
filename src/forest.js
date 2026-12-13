@@ -13,7 +13,9 @@ async function loadTextures() {
   await Promise.all(
     names.map(async (key) => {
       const art = await loader.loadAsync('/forest/' + key + '.webp')
-      art.anisotropy = key === 'bed' ? 4 : 1
+      art.anisotropy = key === 'vista' ? 1 : 4
+      // Keep the leaf colour at translucent edges when building mipmaps.
+      art.premultiplyAlpha = key !== 'bed' && key !== 'vista'
       textures[key] = art
     }),
   )
@@ -89,7 +91,15 @@ function atmosphere(view, glow, soft, globals) {
     uniform sampler2D base, rays;
     uniform vec3 grade;
     void main() {
-      vec3 c=texture2D(base,tc).rgb+texture2D(rays,tc).rgb;
+      vec2 stepUV = 1. / vec2(textureSize(base,0));
+      vec3 c=texture2D(base,tc).rgb;
+      vec3 near = texture2D(base,tc+vec2(stepUV.x,0.)).rgb
+                + texture2D(base,tc-vec2(stepUV.x,0.)).rgb
+                + texture2D(base,tc+vec2(0.,stepUV.y)).rgb
+                + texture2D(base,tc-vec2(0.,stepUV.y)).rgb;
+      // Restore fine detail in the bark without outlining bright silhouettes.
+      c += .42 * clamp(c - .25*near, -.018, .018);
+      c += texture2D(rays,tc).rgb;
       float lum=dot(c,vec3(.28,.61,.11));
       c=mix(vec3(lum),c,1.10)*grade;
       c=1.04*c/(1.+max(c-.79,0.)*.79);
@@ -110,7 +120,7 @@ export async function createForest(canvas, context) {
   const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: false })
   renderer.autoClear = false
   renderer.setClearColor(0x0c2728)
-  const view = new THREE.WebGLRenderTarget(1, 1)
+  const view = new THREE.WebGLRenderTarget(1, 1, { samples: 4, resolveDepthBuffer: false })
   const reflection = new THREE.WebGLRenderTarget(1, 1)
   const soft = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false })
   const bloom = new THREE.WebGLRenderTarget(1, 1, {
@@ -147,8 +157,16 @@ export async function createForest(canvas, context) {
   ].map((c) => new THREE.Vector3(...c))
   const { highlight, scatter, finish } = atmosphere(view, bloom, soft, globals)
 
+  const standardPixels = 1920 * 1080
+  let maxPixels = 4_000_000
+  let frames = 0,
+    slowFrames = 0
+  let viewportWidth, viewportHeight
   function resize(w, h) {
-    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(2073600 / (w * h)))
+    viewportWidth = w
+    viewportHeight = h
+    frames = slowFrames = 0
+    const scale = Math.min(devicePixelRatio, 2, Math.sqrt(maxPixels / (w * h)))
     camera.aspect = w / h
     const width = Math.round(w * scale),
       height = Math.round(h * scale)
@@ -161,6 +179,19 @@ export async function createForest(canvas, context) {
     soft.setSize(bloom.width, bloom.height)
   }
   function render({ cx, cy, d, pitch, yaw, fov, fx, fy, fz }, time, bank) {
+    // Keep the extra resolution unless the display repeatedly misses frames.
+    // Fall back once, so detail never oscillates during a long scroll.
+    const dt = time - globals.time.value
+    if (maxPixels > standardPixels && view.width * view.height > standardPixels && dt > 0) {
+      if (dt > 0.022) slowFrames++
+      if (++frames === 60) {
+        if (slowFrames >= 24) {
+          maxPixels = standardPixels
+          resize(viewportWidth, viewportHeight)
+        }
+        frames = slowFrames = 0
+      }
+    }
     // Let the tint change with the canopy, even when drifting downstream.
     globals.grade.value.copy(colors[0])
     for (const [i, center] of clearings.entries()) {

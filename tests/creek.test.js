@@ -5,7 +5,7 @@ import { footbridge } from '../src/bridge.js'
 import { positionReaches } from '../src/forest.js'
 import { seeded } from '../src/grove.js'
 import { bridge, bridgeOffset, extent, flightFrame, shore } from '../src/journey.js'
-import { riverbed } from '../src/riverbed.js'
+import { riverbed, shoalBounds } from '../src/riverbed.js'
 import { stream } from '../src/stream.js'
 
 const scene = new Scene()
@@ -14,6 +14,24 @@ const banks = [...scene.children]
 stream(scene, {}, {}, {}, shoals)
 const water = scene.children.slice(banks.length)
 const deck = footbridge(scene, {})
+
+test('ripples in open water surround stones that break the surface', () => {
+  const { data, width, height } = shoals.image
+  const ray = new Raycaster()
+  let checked = 0
+  for (let i = 0; i < data.length; i++) {
+    // Sample near the peaks of the wake map, beyond the sloping banks.
+    if (data[i] < 245) continue
+    const x = shoalBounds.x + (((i % width) + 0.5) / width) * shoalBounds.z
+    const d = shoalBounds.y + ((Math.floor(i / width) + 0.5) / height) * shoalBounds.w
+    if (Math.min(x - shore(d, -1), shore(d, 1) - x) < 0.75) continue
+    ray.set(new Vector3(x, 1, -d), new Vector3(0, -1, 0))
+    const [rock] = ray.intersectObjects(banks, false)
+    assert.ok(rock && rock.point.y > 0, `Missing stone at ${x}, ${d}`)
+    checked++
+  }
+  assert.ok(checked > 0)
+})
 
 test('the banks, normals and channel line up at the last and first sections', () => {
   function edge(mesh, d) {

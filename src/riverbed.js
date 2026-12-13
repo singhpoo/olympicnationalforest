@@ -31,8 +31,8 @@ export const hazeGLSL = `
     if(depth<=12.) return mist;
     vec2 uv=vec2(.54+atan(ray.x,-ray.z)*.425+.009*cameraPosition.x,
                  .35+asin(clamp(ray.y,-1.,1.))*.96+abs(cameraPosition.y)*.012);
-    vec3 trees=textureLod(vista,uv,2.).rgb*vec3(.23,.48,.65);
-    float canopy=.32*smoothstep(-.14,.28,ray.y)*smoothstep(12.,34.,depth);
+    vec3 trees=textureLod(vista,uv,.5).rgb*vec3(.23,.48,.65);
+    float canopy=.38*smoothstep(-.14,.28,ray.y)*smoothstep(12.,34.,depth);
     return mix(mist,trees,canopy);
   }
   float fogAmount(vec3 point, float depth){
@@ -123,13 +123,13 @@ export function riverbed(scene, textures, globals, random) {
     }
   }
   // Only the upper caps break the water. Reuse their topology along the creek.
-  const pebble = new THREE.SphereGeometry(1, 9, 4, 0, Math.PI * 2, 1.7)
-  const boulder = new THREE.SphereGeometry(1, 16, 7, 0, Math.PI * 2, 1.7)
+  const pebble = new THREE.SphereGeometry(1, 12, 6, 0, Math.PI * 2, 0, 1.7)
+  const boulder = new THREE.SphereGeometry(1, 24, 10, 0, Math.PI * 2, 0, 1.7)
   function rock(x, d, r) {
     const geo = new THREE.BufferGeometry().copy(r < 0.26 ? pebble : boulder)
     const pos = geo.attributes.position
     const dz = r * (0.48 + 0.42 * random())
-    const h = r * (0.37 + 0.36 * random())
+    const h = r * (0.34 + 0.29 * random())
     for (let i = 0; i < pos.count; i++) {
       const nx = pos.getX(i),
         ny = pos.getY(i),
@@ -180,19 +180,28 @@ export function riverbed(scene, textures, globals, random) {
         vec3 ray=look/depth;
         vec3 N=normalize(normalW);
         if (dot(N,ray)>0.) N=-N;
-        vec2 p=point.xz+vec2(.65,1.2)*point.y;
-        vec3 tex=texture2D(bed,p*vec2(.46,repeatRate(.46))).rgb;
-        float grit=texture2D(noiseMap,p*vec2(.55,repeatRate(.55))).r;
-        float moon=max(0.,dot(N,vec3(-.65,.62,-.43)));
-        float moss=smoothstep(.53,.78,N.y+tex.g*.37+grit*.11-.19*cos(point.x*8.));
-        vec3 c=vec3(.009,.023,.027)+tex*.19;
-        vec3 sky=reflect(ray,N);
-        float wet=pow(max(sky.y,0.),4.)*(.22+tex.g)*(.21+.79*grit);
-        c+=vec3(.28,.61,.69)*wet;
-        vec3 green=vec3(.024,.082,.056)+vec3(.091,.18,.129)*moon*moon;
-        green*=.23+.61*grit+tex.g*1.38;
-        c=mix(c,green,moss);
-        c*=.55+.45*smoothstep(.0,.055,point.y);
+        // Sample the top and sides independently so detail doesn't smear
+        // down steep rock faces. The z scale repeats at the loop seam.
+        vec3 weight = N*N;
+        vec3 p = point*vec3(.62,.62,repeatRate(.62));
+        vec3 tex = texture2D(bed,p.yz).rgb*weight.x
+                 + texture2D(bed,p.xz).rgb*weight.y
+                 + texture2D(bed,p.xy).rgb*weight.z;
+        vec2 uv = point.xz+vec2(.35,.72)*point.y;
+        vec3 grit = texture2D(noiseMap,uv*vec2(.57,repeatRate(.57))).rgb;
+        float clump = texture2D(noiseMap,uv*vec2(.056,repeatRate(.056))).g;
+        vec3 n = normalize(N + .32*(grit-.5));
+        float moon = max(0.,dot(n,vec3(-.56,.71,-.43)));
+        float rim = pow(1.-clamp(dot(-ray,n),0.,1.),3.);
+        float wet = pow(max(reflect(ray,n).y,0.),5.);
+        vec3 slate = vec3(.012,.026,.051)+tex*vec3(.15,.26,.42);
+        slate += vec3(.065,.17,.24)*(wet*.68+rim*.42)*(.24+grit.r);
+        float cover = n.y + .39*(clump-.5) + .18*(grit.r-.5);
+        float moss = smoothstep(.57,.79,cover)*smoothstep(.015,.08,point.y);
+        vec3 green = vec3(.019,.053,.042)+vec3(.084,.18,.106)*(moon+.43*rim);
+        green *= .42 + .52*grit.g + 1.24*tex.g;
+        vec3 c = mix(slate,green,moss);
+        c *= .48+.52*smoothstep(.0,.064,point.y);
         vec3 lamp=fly-point;
         c+=pulse*vec3(.11,.069,.02)/(.36+2.*dot(lamp,lamp));
         gl_FragColor=vec4(mix(c,fogColor(ray,depth),fogAmount(point,depth)),1.);

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { bridge, bridgeOffset, shore, extent, clearingAt, smooth } from './journey.js'
+import { bridge, bridgeOffset, shore, extent, clearingAt, creek } from './journey.js'
 import { hazeGLSL } from './riverbed.js'
 
 export function seeded(seed) {
@@ -31,17 +31,24 @@ function valley(scene, globals) {
     }),
   )
   sky.frustumCulled = false
-  sky.renderOrder = 4
+  sky.renderOrder = 1000
   scene.add(sky)
 }
 
 const leafVertex = `
   attribute vec3 tint;
+  #if defined(BANK) || defined(FERN)
+    attribute float trailOffset;
+    varying float trail;
+  #endif
   varying vec3 shade, world;
   varying vec2 tc;
   void main(){
     tc = uv;
     shade = tint;
+    #if defined(BANK) || defined(FERN)
+      trail = trailOffset;
+    #endif
     world = (modelMatrix * vec4(position,1.)).xyz;
     gl_Position = projectionMatrix * viewMatrix * vec4(world,1.);
   }`
@@ -50,6 +57,9 @@ const leafFragment = `
   uniform sampler2D art;
   uniform float pulse;
   uniform vec3 fly;
+  #if defined(BANK) || defined(FERN)
+    varying float trail;
+  #endif
   varying vec3 shade, world;
   varying vec2 tc;
   void main(){
@@ -61,7 +71,15 @@ const leafFragment = `
     vec4 texel = texture2D(art,sampleUV);
     float alpha = texel.a;
     #ifdef BANK
-      alpha *= smoothstep(0.,.055,min(tc.x,1.-tc.x));
+      // Taper the silhouette without pulling whole fronds down into the water.
+      float edge = min(tc.x,1.-tc.x);
+      float tips = .016*sin(52.*tc.y)+.009*sin(131.*tc.y);
+      alpha *= smoothstep(.005,.085,edge-(.14+tips)*tc.y);
+    #endif
+    #if defined(BANK) || defined(FERN)
+      // Clear the path at the two bridge landings.
+      float verge = abs(trail)-${(bridge.width / 2).toFixed(3)};
+      alpha *= smoothstep(-.12,.20,verge-.14*tc.y+.04*sin(tc.x*78.));
     #endif
     #ifdef FERN
       alpha *= smoothstep(0.,.12,tc.y);
@@ -76,7 +94,12 @@ const leafFragment = `
       alpha *= smoothstep(.028,.081,1.-tc.y+rim);
       alpha *= smoothstep(0.,.023,tc.x);
     #endif
-    if(alpha<.32) discard;
+    // The reflection is single-sample. In the main view let fine fern tips
+    // partially cover a pixel as they move across it.
+    float aa = clamp(.55*fwidth(alpha),.08,.32);
+    float coverage = cameraPosition.y < 0. ? step(.32,alpha) : smoothstep(.32-aa,.32+aa,alpha);
+    if(coverage < .01) discard;
+    texel.rgb /= max(texel.a,.01);
     vec3 offset = world-cameraPosition;
     float depth = length(offset);
     vec3 ray = offset/depth;
@@ -100,7 +123,7 @@ const leafFragment = `
     c += pulse * warm * (.32*c.g+.074) / (.4+dot(local,local)*1.4);
     float fog = fogAmount(world,depth);
     c = mix(c,fogColor(ray,depth),fog);
-    gl_FragColor = vec4(c,1.);
+    gl_FragColor = vec4(c,coverage);
   }`
 
 // Sample the centre of the actual spruce mesh at this height. Its rows
@@ -151,10 +174,14 @@ export function grove(scene, textures, globals) {
   // matte textures. Build them in world space and batch by species and reach.
   function grow(kind, x, base, d, w, h, brightness, flip = false, angle = 0, lean = 0) {
     const large = kind === 'maple' || kind === 'spruce'
-    const segments = large ? 17 : 8
+    const waterside = kind === 'bank' && base < 0
+    const side = waterside ? Math.sign(x - creek(d)) : 0
+    const inset = waterside ? (x - shore(d, side)) * side : 0
+    const segments = large ? 17 : kind === 'bank' ? 16 : 8
     const geo = new THREE.PlaneGeometry(1, 1, segments, large ? 18 : 5)
     const { uv, position } = geo.attributes
     const tint = []
+    const trail = []
     const pivot = kind === 'maple' ? 0.22 : 0.5
     const warm = range(0.84, 1.05)
     for (let i = 0; i < position.count; i++) {
@@ -180,8 +207,8 @@ export function grove(scene, textures, globals) {
           y -= bottom * (0.15 + Math.abs(across) * 0.92)
         }
       } else if (kind === 'bank') {
-        dz += w * (0.07 * Math.cos(u * 6.28 - 3.14) - v * 0.13)
-        y += h * (0.06 * Math.sin(d + u * 11) - Math.pow(2 * across, 6) * 1.49)
+        y += h * (0.04 * Math.sin(d + u * 11) - 0.24 * (2 * across) ** 2)
+        if (!waterside) dz += w * (0.07 * Math.cos(u * 6.28 - 3.14) - v * 0.13)
       } else if (kind === 'bough') {
         dz += 0.4 * Math.sin(u * 6 + d)
         y += lean * across
@@ -189,17 +216,22 @@ export function grove(scene, textures, globals) {
         dz += w * 0.095 * (1 - 4 * across * across)
         y += v * lean * across
       }
-      const wx = x + dx * Math.cos(angle) + dz * Math.sin(angle)
       const wz = -d + dz * Math.cos(angle) - dx * Math.sin(angle)
+      let wx = x + dx * Math.cos(angle) + dz * Math.sin(angle)
+      if (waterside) {
+        // Follow the creek and roll the top and ends into the slope, keeping
+        // each column of the fern texture the same height.
+        const setback = inset + 1.06 * (2 * across) ** 2 + 0.88 * v ** 2 + 0.075 * Math.sin(d + u * 9)
+        wx = shore(-wz, side) + side * setback
+      }
       if (kind === 'bank' || kind === 'sword') {
-        // Ease the planting down beside the trail so fronds frame the ends.
-        const verge = Math.abs(bridgeOffset(wx, -wz)) - bridge.width / 2
-        y -= smooth(0.68, -0.18, verge) * 1.22
+        trail.push(bridgeOffset(wx, -wz))
       }
       position.setXYZ(i, wx, y, wz)
       tint.push(brightness * warm, brightness, brightness * (2 - warm))
     }
     geo.setAttribute('tint', new THREE.Float32BufferAttribute(tint, 3))
+    if (trail.length) geo.setAttribute('trailOffset', new THREE.Float32BufferAttribute(trail, 1))
     const key = kind + '_' + Math.floor(d / 11)
     if (!groups.has(key)) groups.set(key, { kind, geos: [] })
     groups.get(key).geos.push(geo)
@@ -213,21 +245,21 @@ export function grove(scene, textures, globals) {
       const bank = shore(d, side)
       grow(
         'bank',
-        bank + side * 0.64,
+        bank - side * 0.24,
         -0.22,
         d,
         range(4.1, 5.6),
-        range(0.89, 1.36),
+        range(0.87, 1.28),
         range(0.49, 0.88),
         rand() < 0.5,
         -side * range(0.72, 1.08),
       )
       grow(
         'bank',
-        bank + side * 3,
+        bank + side * 3.48,
         0.03,
         d + 0.37,
-        range(5.2, 7.9),
+        range(4.8, 6.7),
         range(1.16, 2.28),
         range(0.36, 0.69),
         rand() < 0.5,
@@ -370,6 +402,7 @@ export function grove(scene, textures, globals) {
     materials[kind] ??= new THREE.ShaderMaterial({
       uniforms: { ...globals, art: { value: textures[kind] } },
       defines: { [kind === 'sword' ? 'FERN' : kind.toUpperCase()]: 1 },
+      alphaToCoverage: true,
       side: THREE.DoubleSide,
       vertexShader: leafVertex,
       fragmentShader: leafFragment,

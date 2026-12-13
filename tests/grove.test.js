@@ -3,10 +3,30 @@ import test from 'node:test'
 import { Raycaster, Scene, Vector3 } from 'three'
 import { grove } from '../src/grove.js'
 
+const scene = new Scene()
+grove(scene, {}, {})
+const species = (kind) => scene.children.filter((node) => node.material.defines?.[kind])
+
+test('fern textures follow a gentle slope across each bank, including the outermost strips', () => {
+  let checked = 0
+  for (const mesh of species('BANK')) {
+    const { position, uv } = mesh.geometry.attributes
+    for (let i = 1; i < position.count; i++) {
+      // Each row starts at u=0, including where separate patches were batched.
+      if (uv.getX(i) === 0) continue
+      const run = Math.hypot(
+        position.getX(i) - position.getX(i - 1),
+        position.getZ(i) - position.getZ(i - 1),
+      )
+      const rise = Math.abs(position.getY(i) - position.getY(i - 1))
+      assert.ok(rise < run, 'Stretched bank at ' + position.getZ(i))
+      checked++
+    }
+  }
+  assert.ok(checked > 0)
+})
+
 test('the cut end of every bough sits behind solid bark, including on mirrored and leaning trees', () => {
-  const scene = new Scene()
-  grove(scene, {}, {})
-  const species = (kind) => scene.children.filter((node) => node.material.defines?.[kind])
   const trunks = species('SPRUCE')
   const ray = new Raycaster()
   ray.far = 0.25
